@@ -215,6 +215,15 @@ export function directionsLink(s: Shop) {
     ? `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address + " أبو جرين")}`;
 }
+/** يهرّب نصاً يُدرج في HTML (اسم دكان/عنوان في نافذة الخريطة) حتى يُعرض كنص لا كوسوم. */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 export function phoneToEmail(phone: string) { // Synthetic email, never mailed; domain must resolve in DNS (Supabase validates it).
   return `${intlPhone(phone)}@bgthgxflcrikwbybvebz.supabase.co`;
 }
@@ -228,18 +237,34 @@ export async function withPhotoUrls<T extends { photo_url: string | null }>(item
 }
 
 /**
+ * إظهار/إخفاء منتج في دكان مالكه فقط.
+ * النطاق: صف المنتج داخل دكانه (.eq("id").eq("shop_id"))، مثل deleteProduct؛
+ * سياسة RLS تفرض الملكية أيضاً على الخادم.
+ */
+export async function setProductVisible(p: { id: string; shop_id: string }, visible: boolean): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.from("products").update({ visible }).eq("id", p.id).eq("shop_id", p.shop_id);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+/**
  * حذف منتج من دكان مالكه فقط.
  * النطاق: صف المنتج داخل دكان المالك (.eq("id").eq("shop_id"))، وتفرض سياسة RLS
  * "owner deletes products" الملكية أيضاً على الخادم (الدكان مملوك لـ auth.uid()).
  * بعد نجاح حذف الصف تُحذف صورة المنتج من التخزين (سياسة "owners delete photos"
  * تسمح بذلك للمالك)؛ فشل حذف الصورة لا يلغي حذف المنتج ولا يُظهر خطأً.
  * لا يُحذف أي صف قبل تأكيد الخادم: عند الخطأ يُعاد { ok: false } ويبقى المنتج.
+ * فشل حذف الصورة يُسجَّل كتحذير (console.warn) مع معرّف المنتج ومسار الصورة حتى لا تبقى صور يتيمة صامتة.
  */
 export async function deleteProduct(p: { id: string; shop_id: string; photo_url: string | null }): Promise<{ ok: boolean; error?: string }> {
   const { error } = await supabase.from("products").delete().eq("id", p.id).eq("shop_id", p.shop_id);
   if (error) return { ok: false, error: error.message };
   if (p.photo_url) {
-    await supabase.storage.from("product-photos").remove([p.photo_url]);
+    const { error: photoError } = await supabase.storage.from("product-photos").remove([p.photo_url]);
+    if (photoError) {
+      // الصورة اليتيمة: المنتج حُذف فعلاً ولا يُلغى حذفه ولا يُظهر خطأً للمستخدم؛
+      // التحذير في السجل وحده حتى تظهر الصور اليتيمة في التخزين.
+      console.warn("تعذّر حذف صورة المنتج بعد حذف صفه:", p.id, p.photo_url, photoError.message);
+    }
   }
   return { ok: true };
 }
