@@ -152,6 +152,11 @@ export function hoursLabel(s: Pick<Shop, "open_time" | "close_time">) {
   return `${s.open_time.slice(0, 5)} - ${s.close_time.slice(0, 5)}`;
 }
 
+/** ساعة بصيغة HH:MM صالحة (00:00–23:59) — تُستخدم عند تعديل ساعات العمل. */
+export function isValidTimeHHMM(t: string): boolean {
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
+}
+
 export function distanceKm(a: [number, number], b: [number, number]) {
   const R = 6371;
   const dLat = ((b[0] - a[0]) * Math.PI) / 180;

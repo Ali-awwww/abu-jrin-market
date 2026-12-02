@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATEGORIES, categoryByName, categoryDescription, cheapestId, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, shouldShowPhotoReminder, snoozePhotoReminder, whatsappLink, type Offer } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, cheapestId, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, shouldShowPhotoReminder, snoozePhotoReminder, whatsappLink, type Offer } from "@/lib/market";
 
 const shop = { id: "s", owner_id: null, name: "x", owner_name: "x", phone: "963944000001", address: "", lat: null, lng: null, open_time: "08:00", close_time: "20:00", status: "approved" as const };
 
@@ -9,6 +9,24 @@ describe("market rules", () => {
   it("shop is open inside working hours and closed outside", () => {
     expect(isOpenAt("08:00", "20:00", 9 * 60)).toBe(true);
     expect(isOpenAt("08:00", "20:00", 21 * 60)).toBe(false);
+  });
+  it("shop hours allow overnight ranges and 24-hour opening", () => {
+    // إغلاق بعد منتصف الليل: مفتوح 20:00–02:00
+    expect(isOpenAt("20:00", "02:00", 23 * 60)).toBe(true);
+    expect(isOpenAt("20:00", "02:00", 1 * 60)).toBe(true);
+    expect(isOpenAt("20:00", "02:00", 12 * 60)).toBe(false);
+    // فتح = إغلاق: مفتوح 24 ساعة
+    expect(isOpenAt("08:00", "08:00", 3 * 60)).toBe(true);
+  });
+  it("working-hours input accepts HH:MM only", () => {
+    expect(isValidTimeHHMM("08:00")).toBe(true);
+    expect(isValidTimeHHMM("23:59")).toBe(true);
+    expect(isValidTimeHHMM("00:00")).toBe(true);
+    expect(isValidTimeHHMM("24:00")).toBe(false);
+    expect(isValidTimeHHMM("8:00")).toBe(false);
+    expect(isValidTimeHHMM("08:60")).toBe(false);
+    expect(isValidTimeHHMM("")).toBe(false);
+    expect(isValidTimeHHMM("08:00:00")).toBe(false);
   });
   it("cheapest skips out-of-stock offers", () => {
     expect(cheapestId([offer("a", 7000, 0), offer("b", 8000), offer("c", 7500)])).toBe("c");
