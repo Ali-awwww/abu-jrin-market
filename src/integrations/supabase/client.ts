@@ -10,8 +10,12 @@ function isNewSupabaseApiKey(value: string): boolean {
 // The public URL can be reachable only from the browser, so server requests go to the runtime URL of the same backend.
 function serverSupabaseUrl(publicUrl: string, supabaseKey: string): string | undefined {
   if (typeof window !== 'undefined' || typeof process === 'undefined') return undefined;
-  const serverUrl = process.env['SUPABASE_URL']?.replace(/\/+$/, '');
-  if (!serverUrl || serverUrl === publicUrl || process.env['SUPABASE_PUBLISHABLE_KEY'] !== supabaseKey) return undefined;
+  // process.env exists only under Node (SSR); in the browser `process`
+  // itself is undefined, so every access must be guarded by typeof —
+  // an unguarded read throws ReferenceError at runtime.
+  const serverUrl = typeof process !== 'undefined' ? process.env['SUPABASE_URL']?.replace(/\/+$/, '') : undefined;
+  const serverKey = typeof process !== 'undefined' ? process.env['SUPABASE_PUBLISHABLE_KEY'] : undefined;
+  if (!serverUrl || serverUrl === publicUrl || serverKey !== supabaseKey) return undefined;
   return serverUrl;
 }
 
@@ -48,9 +52,13 @@ function createSupabaseFetch(supabaseUrl: string, supabaseKey: string): typeof f
 
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
-  // Fall back to process.env for SSR (server-side rendering)
-  const SUPABASE_URL = import.meta.env['VITE_SUPABASE_URL'] || process.env['SUPABASE_URL'] || "https://bgthgxflcrikwbybvebz.supabase.co";
-  const SUPABASE_PUBLISHABLE_KEY = import.meta.env['VITE_SUPABASE_PUBLISHABLE_KEY'] || process.env['SUPABASE_PUBLISHABLE_KE || "sb_publishable_0Ffwl0AmXuKWEzkmG16JNw_K7GTocBX"Y'];
+  // Fall back to process.env for SSR (server-side rendering), guarded by
+  // typeof: `process` does not exist in the browser, so an unguarded read
+  // throws ReferenceError the moment import.meta.env has no value (e.g.
+  // when no .env file is present). The literals below are the same public
+  // values as before (publishable key + project URL are public by design).
+  const SUPABASE_URL = import.meta.env['VITE_SUPABASE_URL'] || (typeof process !== 'undefined' ? process.env['SUPABASE_URL'] : undefined) || "https://bgthgxflcrikwbybvebz.supabase.co";
+  const SUPABASE_PUBLISHABLE_KEY = import.meta.env['VITE_SUPABASE_PUBLISHABLE_KEY'] || (typeof process !== 'undefined' ? process.env['SUPABASE_PUBLISHABLE_KEY'] : undefined) || "sb_publishable_0Ffwl0AmXuKWEzkmG16JNw_K7GTocBX";
 
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
     const missing = [
