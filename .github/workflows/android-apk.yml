@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "وسم الإصدار (مثال: v1.5.6) — يجب أن يطابق إصدار package.json"
+        description: "وسم الإصدار — يجب أن يطابق إصدار package.json تماماً (لا يوجد افتراضي حتى لا يقدم أبداً)"
         type: string
-        default: "v1.5.6"
+        required: true
 permissions:
   contents: write
 
@@ -46,8 +46,8 @@ jobs:
         run: |
           VERSION="$(node -e "console.log(require('./package.json').version)")"
           CODE="$(node -e "console.log(require('./package.json').versionCode)")"
-          test -n "$VERSION" || { echo "package.json بلا version" >&2; exit 1; }
-          test -n "$CODE" || { echo "package.json بلا versionCode" >&2; exit 1; }
+          test -n "$VERSION" && test "$VERSION" != "undefined" || { echo "package.json بلا version" >&2; exit 1; }
+          test -n "$CODE" && test "$CODE" != "undefined" || { echo "package.json بلا versionCode" >&2; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "الإصدار: $VERSION (versionCode $CODE)"
