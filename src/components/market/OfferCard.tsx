@@ -58,6 +58,7 @@ export function OfferCard({
         <Navigation className="size-4" /> الاتجاهات إلى الدكان
       </a>
       <p className="mt-1 text-center text-sm text-muted-foreground">استلام من الدكان فقط · الدفع نقداً عند الاستلام</p>
+      <p className="mt-1 text-center text-sm font-bold text-destructive">ادفع نقداً عند الاستلام فقط — لا تحوّل أي مبلغ مقدماً لأي سبب</p>
     </article>
   );
 }
