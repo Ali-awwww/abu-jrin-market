@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { deleteProduct, type Product } from "@/lib/market";
+import { deleteProduct, setProductVisible, type Product } from "@/lib/market";
 import { DeleteProductButton } from "@/routes/my-shop";
 
 const deleteEq2 = vi.hoisted(() => vi.fn());
@@ -12,6 +12,9 @@ const removeFn = vi.hoisted(() => vi.fn());
 const storageFromFn = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
+const updateEq2 = vi.hoisted(() => vi.fn());
+const updateEq1 = vi.hoisted(() => vi.fn());
+const updateFn = vi.hoisted(() => vi.fn());
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -45,7 +48,10 @@ beforeEach(() => {
   deleteEq2.mockResolvedValue({ error: null });
   deleteEq1.mockReturnValue({ eq: deleteEq2 });
   deleteFn.mockReturnValue({ eq: deleteEq1 });
-  fromFn.mockReturnValue({ delete: deleteFn });
+  updateEq2.mockResolvedValue({ error: null });
+  updateEq1.mockReturnValue({ eq: updateEq2 });
+  updateFn.mockReturnValue({ eq: updateEq1 });
+  fromFn.mockReturnValue({ delete: deleteFn, update: updateFn });
   removeFn.mockResolvedValue({ data: [], error: null });
   storageFromFn.mockReturnValue({ remove: removeFn });
 });
@@ -84,7 +90,9 @@ describe("delete product", () => {
     fireEvent.click(screen.getByRole("button", { name: "إلغاء" }));
     expect(deleteFn).not.toHaveBeenCalled();
     expect(onDeleted).not.toHaveBeenCalled();
-  });
+    // مهلة أطول من الافتراضي (5ث): فتح/إغلاق حوار Radix يأخذ ~2ث حتى دون حمل،
+    // ويتجاوز 5ث عند تشغيل الملفات بالتوازي على جهاز مثقل — الفشل كان مهلة فقط لا تأكيداً.
+  }, 15000);
 
   it("confirming deletes, toasts success and refreshes the list", async () => {
     const onDeleted = vi.fn();
@@ -106,5 +114,37 @@ describe("delete product", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "حذف" }));
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("تعذّر حذف المنتج"));
     expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it("a failed photo removal still deletes the product but logs a warning with id and path", async () => {
+    removeFn.mockResolvedValue({ data: null, error: { message: "storage down" } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await deleteProduct(product);
+      expect(res.ok).toBe(true);
+      expect(removeFn).toHaveBeenCalledWith(["user-1/123-batata.jpg"]);
+      expect(warn).toHaveBeenCalled();
+      const message = warn.mock.calls.map((c) => c.join(" ")).join(" ");
+      expect(message).toContain("p-1");
+      expect(message).toContain("user-1/123-batata.jpg");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("toggle visibility is scoped to the product inside its own shop", async () => {
+    const res = await setProductVisible(product, false);
+    expect(res.ok).toBe(true);
+    expect(fromFn).toHaveBeenCalledWith("products");
+    expect(updateFn).toHaveBeenCalledWith({ visible: false });
+    expect(updateEq1).toHaveBeenCalledWith("id", "p-1");
+    expect(updateEq2).toHaveBeenCalledWith("shop_id", "shop-1");
+  });
+
+  it("a failed visibility update reports not-ok", async () => {
+    updateEq2.mockResolvedValue({ error: { message: "row-level security" } });
+    const res = await setProductVisible(product, true);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("row-level security");
   });
 });

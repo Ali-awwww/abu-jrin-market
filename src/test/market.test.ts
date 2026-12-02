@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATEGORIES, categoryByName, categoryDescription, cheapestId, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, shouldShowPhotoReminder, snoozePhotoReminder, whatsappLink, type Offer } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, cheapestId, escapeHtml, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, shouldShowPhotoReminder, snoozePhotoReminder, whatsappLink, type Offer } from "@/lib/market";
 
 const shop = { id: "s", owner_id: null, name: "x", owner_name: "x", phone: "963944000001", address: "", lat: null, lng: null, open_time: "08:00", close_time: "20:00", status: "approved" as const };
 
@@ -70,5 +70,12 @@ describe("market rules", () => {
   it("photo reminder snooze lasts 5 hours without throwing", () => {
     expect(() => snoozePhotoReminder("p-snooze-test")).not.toThrow();
     expect(isPhotoReminderSnoozed("p-snooze-test", Date.now() + 6 * 3600_000)).toBe(false);
+  });
+  it("escapeHtml renders shop text as text, never as markup", () => {
+    expect(escapeHtml("<img src=x onerror=alert(1)>")).toBe("&lt;img src=x onerror=alert(1)&gt;");
+    expect(escapeHtml("<script>alert(1)</script>")).toBe("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(escapeHtml("دكان أبو أحمد & أولاده")).toBe("دكان أبو أحمد &amp; أولاده");
+    expect(escapeHtml('"مقول" و \'مقول\'')).toBe("&quot;مقول&quot; و &#39;مقول&#39;");
+    expect(escapeHtml("بطاطا")).toBe("بطاطا");
   });
 });
