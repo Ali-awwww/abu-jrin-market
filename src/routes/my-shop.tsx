@@ -2,14 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Camera, Eye, EyeOff, ImagePlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { Camera, Eye, EyeOff, ImagePlus, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, deleteProduct, formatSyp, formatUsd, isValidTimeHHMM, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, isValidTimeHHMM, markProductRenewed, renewProduct, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -120,6 +120,20 @@ export async function toggleProductVisibility(p: Product, onDone: () => void): P
   onDone();
 }
 
+/**
+ * جدّد منتجاً (مرة واحدة كل 24 ساعة): يلمس updated_at فيرفع المنتج إلى
+  * أعلى قائمة «وصل حديثاً». الحد يُفرض محلياً (localStorage) لكل منتج؛
+   * فشل الخادم لا يسجّل تجديداً فتبقى المحاولة متاحة.
+    */
+export async function renewProductForOwner(p: Product, onDone: () => void): Promise<void> {
+    if (!canRenewProduct(p.id)) return void toast.error("جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً غداً");
+    const res = await renewProduct(p);
+    if (!res.ok) return void toast.error("تعذّر تجديد المنتج");
+    markProductRenewed(p.id);
+    toast.success("تم تجديد المنتج — ظهر في أعلى «وصل حديثاً»");
+    onDone();
+}
+
 function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -137,6 +151,9 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
   };
   async function toggle(p: Product) {
     await toggleProductVisibility(p, refresh);
+  }
+  async function renew(p: Product) {
+        await renewProductForOwner(p, refresh);
   }
   function startEdit(p: Product) {
     setDraft({ id: p.id, name: p.name, category: p.category, description: p.description ?? "", unit: p.unit, price_syp: String(p.price_syp), price_usd: String(p.price_usd), stock: String(p.stock), photo_url: p.photo_url });
@@ -161,8 +178,11 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
                 <p className="text-base">{formatSyp(p.price_syp)} · {formatUsd(p.price_usd)} / {p.unit}</p>
                 <p className="text-sm text-muted-foreground">الكمية: {p.stock}</p>
               </div>
-              <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => startEdit(p)}>
-                <Pencil />
+              <Button variant="outline" size="icon" className="size-12" aria-label="جدّد" title="جدّد المنتج — مرة في اليوم، يرفعه إلى أعلى «وصل حديثاً»" disabled={!canRenewProduct(p.id)} onClick={() => renew(p)}>              <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => startEdit(p)}>
+                <RefreshCw />
+              </Button>
+                              <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => startEdit(p)}>
+                                <Pencil />
               </Button>
               <Button variant="outline" size="icon" className="size-12" aria-label={p.visible ? "إخفاء" : "إظهار"} onClick={() => toggle(p)}>
                 {p.visible ? <Eye /> : <EyeOff />}
