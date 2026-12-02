@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "وسم الإصدار (مثال: v1.1)"
+        description: "وسم الإصدار (مثال: v1.5.6) — يجب أن يطابق إصدار package.json"
         type: string
-        default: "v1.1"
+        default: "v1.5.6"
 permissions:
   contents: write
 
@@ -41,6 +41,18 @@ jobs:
           packages: platform-tools build-tools;35.0.0 platforms;android-35
       - name: تثبيت الاعتماديات
         run: bun install
+      - name: قراءة الإصدار من package.json (مصدر الحقيقة الوحيد)
+        id: version
+        run: |
+          VERSION="$(node -e "console.log(require('./package.json').version)")"
+          CODE="$(node -e "console.log(require('./package.json').versionCode)")"
+          test -n "$VERSION" || { echo "package.json بلا version" >&2; exit 1; }
+          test -n "$CODE" || { echo "package.json بلا versionCode" >&2; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "الإصدار: $VERSION (versionCode $CODE)"
+      - name: فحص الأنواع (typecheck)
+        run: bun run typecheck
       - name: بناء نسخة الويب (SPA)
         # VITE_* تُحقن من أسرار GitHub (لا .env ملتزم بعد v1.5.4)؛
         # Vite يستبدل import.meta.env بهذه القيم وقت البناء.
@@ -71,11 +83,13 @@ jobs:
           fi
           grep -q 'android.permission.RECORD_AUDIO' "$MANIFEST"
       - name: ضبط إصدار أندرويد (versionCode و versionName)
+        # القيم من package.json (خطوة «قراءة الإصدار»)، والاستبدال بنمط عام
+        # يطابق أي قيمة قديمة بدل تخمينها — لا أرقام إصدار مكتوبة هنا.
         run: |
-          sed -i 's/versionCode 1/versionCode 10/g' android/app/build.gradle
-          sed -i 's/versionCode 2/versionCode 10/g' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "1.5.5"/g' android/app/build.gradle
-          sed -i 's/versionName "1.2"/versionName "1.5.5"/g' android/app/build.gradle
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ steps.version.outputs.code }}/g" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]*\"/versionName \"${{ steps.version.outputs.version }}\"/g" android/app/build.gradle
+          grep -q "versionCode ${{ steps.version.outputs.code }}" android/app/build.gradle
+          grep -q "versionName \"${{ steps.version.outputs.version }}\"" android/app/build.gradle
       - name: بناء APK بتوقيع Release
         run: |
           cd android
@@ -99,13 +113,18 @@ jobs:
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | head -1)"
           "$AAPT2" dump badging "$APK" | grep -E "^package:|^application-label:"
           "$AAPT2" dump badging "$APK" | grep -q "android.permission.RECORD_AUDIO"
-          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='10'"
-          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionName='1.5.5'"
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='${{ steps.version.outputs.code }}'"
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionName='${{ steps.version.outputs.version }}'"
       - name: Publish release
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
         run: |
+          # الوسم اليدوي يجب أن يطابق إصدار package.json تماماً: أي اختلاف
+          # يفشل بصوت عالٍ بدل بناء نسخة برقم خاطئ بصمت.
+          test "$TAG" = "v$VERSION" || { echo "release_tag ($TAG) لا يطابق إصدار package.json (v$VERSION) — صحّح المدخل أو ارفع الإصدار أولاً" >&2; exit 1; }
           APK=android/app/build/outputs/apk/release/app-release.apk
-          gh release create "$TAG" "$APK" --title "$TAG" --notes "v1.5.5 — زر حذف منتج في دكاني مع تأكيد" || true
+          gh release create "$TAG" "$APK" --title "$TAG" --notes "v$VERSION (versionCode $CODE) — سوق قرية أبو جرين" || true
