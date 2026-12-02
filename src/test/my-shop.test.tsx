@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { toggleProductVisibility, validateProductDraft } from "@/routes/my-shop";
+import { renewProductForOwner, toggleProductVisibility, validateProductDraft } from "@/routes/my-shop";
 import type { Product } from "@/lib/market";
 
 const setVisibleMock = vi.hoisted(() => vi.fn());
+const renewMock = vi.hoisted(() => vi.fn());
+const canRenewMock = vi.hoisted(() => vi.fn());
+const markRenewedMock = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 
@@ -23,7 +26,13 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 vi.mock("@/lib/market", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/market")>();
-  return { ...actual, setProductVisible: (...args: unknown[]) => setVisibleMock(...args) };
+  return {
+    ...actual,
+    setProductVisible: (...args: unknown[]) => setVisibleMock(...args),
+    renewProduct: (...args: unknown[]) => renewMock(...args),
+    canRenewProduct: (...args: unknown[]) => canRenewMock(...args),
+    markProductRenewed: (...args: unknown[]) => markRenewedMock(...args),
+  };
 });
 
 const product: Product = {
@@ -49,6 +58,8 @@ const draft = (over: Partial<{ price_syp: string; price_usd: string; stock: stri
 beforeEach(() => {
   vi.clearAllMocks();
   setVisibleMock.mockResolvedValue({ ok: true });
+  renewMock.mockResolvedValue({ ok: true });
+  canRenewMock.mockReturnValue(true);
 });
 
 describe("toggle product visibility", () => {
@@ -73,6 +84,35 @@ describe("toggle product visibility", () => {
   it("toggling a hidden product asks to show it", async () => {
     await toggleProductVisibility({ ...product, visible: false }, vi.fn());
     expect(setVisibleMock).toHaveBeenCalledWith({ ...product, visible: false }, true);
+  });
+});
+describe("renew product (once a day)", () => {
+  it("a renew inside the daily limit is blocked before any server call", async () => {
+    canRenewMock.mockReturnValue(false);
+    const onDone = vi.fn();
+    await renewProductForOwner(product, onDone);
+    expect(renewMock).not.toHaveBeenCalled();
+    expect(markRenewedMock).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith("جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً غداً");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+it("a successful renew records the day, toasts success and refreshes", async () => {
+      const onDone = vi.fn();
+  await renewProductForOwner(product, onDone);
+  expect(renewMock).toHaveBeenCalledWith(product);
+  expect(markRenewedMock).toHaveBeenCalledWith(product.id);
+  expect(toastSuccess).toHaveBeenCalledWith("تم تجديد المنتج — ظهر في أعلى «وصل حديثاً»");
+  expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+  it("a failed renew shows an Arabic error and does not record the day", async () => {
+    renewMock.mockResolveValue({ ok: false, error: "offline"});
+    const onDone = vi.fn();
+    await renewProductForOwner(product, onDone);
+    expect(markRenewedMock).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith("تعذّر تجديد المنتج");
+    expect(onDone).not.toHaveBeenCalled();
   });
 });
 
