@@ -25,6 +25,11 @@ jobs:
       - name: تثبيت الاعتماديات
         run: bun install
       - name: بناء نسخة الإنتاج
+        # VITE_* تُحقن من أسرار GitHub (لا .env ملتزم بعد v1.5.4)؛
+        # Vite يستبدل import.meta.env بهذه القيم وقت البناء.
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: bunx vite build --base=/abu-jrin-market/
       - name: تجهيز مجلد النشر
         run: |
