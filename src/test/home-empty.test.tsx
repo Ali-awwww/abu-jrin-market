@@ -105,6 +105,40 @@ describe("home empty states", () => {
     await waitFor(() => expect(screen.queryByText("جارِ التحميل...")).not.toBeInTheDocument());
     expect(screen.queryByText("لا توجد منتجات بعد")).not.toBeInTheDocument();
     expect(screen.queryByText("لا توجد دكاكين بعد")).not.toBeInTheDocument();
-    expect(screen.getByText("بطاطا")).toBeInTheDocument();
+    // «بطاطا» يظهر الآن في بطاقتين (الأرخص اليوم + وصل حديثاً).
+    expect(screen.getAllByText("بطاطا").length).toBeGreaterThan(0);
   });
-});
+  it("shows an error message, not the empty state, when loading offers fails", async () => {
+    fetchOffersMock.mockRejectedValue(new Error("network down"));
+    fetchShopsMock.mockResolvedValue([]);
+    renderHome();
+    await screen.findByText("تعذّر تحميل المنتجات — تحقق من الاتصال وحاول مجدداً");
+    expect(screen.queryByText("لا توجد منتجات بعد")).not.toBeInTheDocument();
+    // الدكاكين حمّلت بنجاح وهي فارغة فعلاً: رسالتها الفارغة تبقى.
+    expect(screen.getByText("لا توجد دكاكين بعد")).toBeInTheDocument();
+  });
+
+    it("shows the neighbour-invite WhatsApp link on the home page", async () => {
+      renderHome();
+      const link = await screen.findByRole("link", { name: /ادعُ جارك عبر واتساب/});
+      expect(link).toHaveAttribute("href", expect.stringContaining("https://wa.me/?text="));
+    });
+
+    it("shows the newest products first in the «وصل حديثاً» section", async () => {
+      const older = {...offer, id: "p-old", name: "بصل", updated_at: "2026-12-01T00:00:00.000Z"};
+      const newer = {...offer, id: "p-new", name: "بطاطا", updated_at: "2026-12-02T00:00:00.000Z"};
+      fetchOffersMock.mockResolvedValue([older, newer]);
+      fetchShopsMock.mockResolvedValue([shop]);
+      renderHome();
+      // انتظر تحميل العروض أولاً (العنوان ثابت ويظهر قبلها).
+      await screen.findAllByText("بطاطا");
+      await screen.findAllByText("بصل");
+      const heading = screen.getByText("🆕 وصل حديثاً");
+      const section = heading.closest("section");
+      expect(section).not.toBeNull();
+      const text = section!.textContent?? "";
+      expect(text.indexOf("بطاطا")).toBeGreaterThan(-1);
+      expect(text.indexOf("بصل")).toBeGreaterThan(-1);
+      expect(text.indexOf("بطاطا")).toBeLessThan(text.indexOf("بصل"));
+    });  
+  });
