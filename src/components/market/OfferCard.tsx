@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { OpenBadge } from "./OpenBadge";
 import { DemoBadge } from "./DemoBadge";
 import {
-  directionsLink, formatDistance, formatSyp, formatUsd, whatsappLink, type Offer,
+  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, whatsappLink, type Offer,
 } from "@/lib/market";
 
 export function OfferCard({
@@ -46,7 +46,7 @@ export function OfferCard({
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button asChild size="xl">
-          <a href={`tel:+${s.phone.replace(/\D/g, "")}`}><Phone /> اتصل بالدكان</a>
+          <a href={`tel:+${intlPhone(s.phone)}`}><Phone /> اتصل بالدكان</a>
         </Button>
         <Button asChild size="xl" variant="whatsapp">
           <a href={whatsappLink(s.phone, offer.name, offer.unit)} target="_blank" rel="noopener">
