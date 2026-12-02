@@ -72,10 +72,10 @@ jobs:
           grep -q 'android.permission.RECORD_AUDIO' "$MANIFEST"
       - name: ضبط إصدار أندرويد (versionCode و versionName)
         run: |
-          sed -i 's/versionCode 1/versionCode 9/g' android/app/build.gradle
-          sed -i 's/versionCode 2/versionCode 9/g' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "1.5.4"/g' android/app/build.gradle
-          sed -i 's/versionName "1.2"/versionName "1.5.4"/g' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 10/g' android/app/build.gradle
+          sed -i 's/versionCode 2/versionCode 10/g' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "1.5.5"/g' android/app/build.gradle
+          sed -i 's/versionName "1.2"/versionName "1.5.5"/g' android/app/build.gradle
       - name: بناء APK بتوقيع Release
         run: |
           cd android
@@ -99,8 +99,8 @@ jobs:
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | head -1)"
           "$AAPT2" dump badging "$APK" | grep -E "^package:|^application-label:"
           "$AAPT2" dump badging "$APK" | grep -q "android.permission.RECORD_AUDIO"
-          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='9'"
-          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionName='1.5.4'"
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='10'"
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionName='1.5.5'"
       - name: Publish release
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -108,4 +108,4 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
-          gh release create "$TAG" "$APK" --title "$TAG" --notes "v1.5.4 — إصلاح سطر مفتاح Supabase المشوّه ونقل VITE_* إلى أسرار GitHub" || true
+          gh release create "$TAG" "$APK" --title "$TAG" --notes "v1.5.5 — زر حذف منتج في دكاني مع تأكيد" || true
