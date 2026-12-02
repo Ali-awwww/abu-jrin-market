@@ -8,7 +8,7 @@ import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, formatSyp, formatUsd, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, formatSyp, formatUsd, isValidTimeHHMM, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -135,6 +135,7 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
   return (
     <main className="space-y-4 px-4 pt-6">
       <h1 className="text-2xl font-extrabold">🏪 {shop.name}</h1>
+      <HoursForm shop={shop} userId={userId} />
       {!draft && (
         <Button size="xl" className="w-full" onClick={() => setDraft(empty)}><Plus /> إضافة منتج</Button>
       )}
@@ -162,6 +163,47 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
         ))}
       </ul>
     </main>
+  );
+}
+
+/** تعديل ساعات العمل — للمالك فقط: لوحة التحكم لا تظهر إلا لصاحب الدكان الموافق عليه. */
+function HoursForm({ shop, userId }: { shop: Shop; userId: string }) {
+  const qc = useQueryClient();
+  // open_time/close_time من نوع time في Supabase قد يصلان بصيغة "08:00:00"، فنأخذ HH:MM فقط.
+  const [open, setOpen] = useState(shop.open_time.slice(0, 5));
+  const [close, setClose] = useState(shop.close_time.slice(0, 5));
+  const [busy, setBusy] = useState(false);
+  const changed = open !== shop.open_time.slice(0, 5) || close !== shop.close_time.slice(0, 5);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isValidTimeHHMM(open) || !isValidTimeHHMM(close))
+      return void toast.error("أدخل ساعة صحيحة بصيغة HH:MM");
+    // أي زوج فتح/إغلاق مسموح، بما فيه الإغلاق بعد منتصف الليل — isOpenAt يعالج ذلك.
+    setBusy(true);
+    const { error } = await supabase
+      .from("shops")
+      .update({ open_time: open, close_time: close })
+      .eq("id", shop.id)
+      .eq("owner_id", userId);
+    setBusy(false);
+    if (error) return void toast.error("تعذر حفظ ساعات العمل");
+    toast.success("تم حفظ ساعات العمل");
+    qc.invalidateQueries({ queryKey: ["my-shop"] });
+    qc.invalidateQueries({ queryKey: ["shops"] });
+    qc.invalidateQueries({ queryKey: ["offers"] });
+  }
+
+  return (
+    <form onSubmit={save} className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">🕒 ساعات العمل</h2>
+      <p className="text-base text-muted-foreground">تظهر للزبائن مع حالة «مفتوح الآن / مغلق الآن». يمكن أن يكون الإغلاق بعد منتصف الليل.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-lg font-bold">يفتح<input type="time" className={fieldCls} value={open} onChange={(e) => setOpen(e.target.value)} required /></label>
+        <label className="text-lg font-bold">يغلق<input type="time" className={fieldCls} value={close} onChange={(e) => setClose(e.target.value)} required /></label>
+      </div>
+      <Button size="xl" className="w-full" disabled={busy || !changed}>حفظ ساعات العمل</Button>
+    </form>
   );
 }
 
