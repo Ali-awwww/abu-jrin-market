@@ -2,13 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Camera, Eye, EyeOff, ImagePlus, Pencil, Plus } from "lucide-react";
+import { Camera, Eye, EyeOff, ImagePlus, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, formatSyp, formatUsd, isValidTimeHHMM, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, deleteProduct, formatSyp, formatUsd, isValidTimeHHMM, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -157,12 +158,45 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
               <Button variant="outline" size="icon" className="size-12" aria-label={p.visible ? "إخفاء" : "إظهار"} onClick={() => toggle(p)}>
                 {p.visible ? <Eye /> : <EyeOff />}
               </Button>
+              <DeleteProductButton product={p} shopId={shop.id} onDeleted={refresh} />
             </div>
             <PhotoReminder productId={p.id} updatedAt={p.updated_at} hasPhoto={!!p.photo_url} onUpdateNow={() => startEdit(p)} />
           </li>
         ))}
       </ul>
     </main>
+  );
+}
+
+/** زر حذف منتج مع تأكيد قبل الحذف: لا يُستدعى الحذف إلا بعد ضغط «حذف» في نافذة التأكيد، ولا يُزال الصف قبل تأكيد الخادم. */
+export function DeleteProductButton({ product, shopId, onDeleted }: { product: Product; shopId: string; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  async function confirmDelete() {
+    setBusy(true);
+    const res = await deleteProduct({ id: product.id, shop_id: shopId, photo_url: product.photo_url });
+    setBusy(false);
+    if (!res.ok) return void toast.error("تعذّر حذف المنتج");
+    toast.success("تم حذف المنتج");
+    onDeleted();
+  }
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline" size="icon" className="size-12" aria-label="حذف" disabled={busy}>
+          <Trash2 />
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>هل أنت متأكد من حذف هذا المنتج؟</AlertDialogTitle>
+          <AlertDialogDescription>سيُحذف «{product.name}» نهائياً من دكانك ولا يمكن التراجع عن ذلك.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>إلغاء</AlertDialogCancel>
+          <AlertDialogAction onClick={confirmDelete} disabled={busy}>حذف</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
