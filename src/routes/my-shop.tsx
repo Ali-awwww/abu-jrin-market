@@ -110,6 +110,16 @@ function RegisterShop({ userId }: { userId: string }) {
 type Draft = { id?: string; name: string; category: string; description: string; unit: string; price_syp: string; price_usd: string; stock: string; photo_url: string | null };
 const empty: Draft = { name: "", category: "خضار", description: "", unit: "كغ", price_syp: "", price_usd: "", stock: "", photo_url: null };
 
+/**
+ * يبدّل ظهور منتج ويُظهر خطأً عربياً عند الفشل بدل التحديث الصامت
+ * (الفشل قبل هذا كان يحدّث القائمة فقط وكأن التبديل نجح).
+ */
+export async function toggleProductVisibility(p: Product, onDone: () => void): Promise<void> {
+  const res = await setProductVisible(p, !p.visible);
+  if (!res.ok) return void toast.error("تعذّر تغيير ظهور المنتج");
+  onDone();
+}
+
 function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -126,8 +136,7 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
     qc.invalidateQueries({ queryKey: ["offers"] });
   };
   async function toggle(p: Product) {
-    await setProductVisible(p, !p.visible);
-    refresh();
+    await toggleProductVisibility(p, refresh);
   }
   function startEdit(p: Product) {
     setDraft({ id: p.id, name: p.name, category: p.category, description: p.description ?? "", unit: p.unit, price_syp: String(p.price_syp), price_usd: String(p.price_usd), stock: String(p.stock), photo_url: p.photo_url });
@@ -241,6 +250,27 @@ function HoursForm({ shop, userId }: { shop: Shop; userId: string }) {
   );
 }
 
+/**
+ * يتحقق من أسعار المنتج وكميته قبل الحفظ، ويرجع رسالة خطأ عربية أو null.
+ * السعر بالليرة والكمية إلزاميان ويجب أن يكونا رقمين غير سالبين؛
+ * السعر بالدولار اختياري (فارغ = 0) لأن التطبيق لا يملك سعر صرف لحسابه من الليرة،
+ * وإن كُتب فيجب أن يكون رقماً غير سالب. لا يُقارب أي قيمة بصمت إلى 0.
+ */
+export function validateProductDraft(d: Pick<Draft, "price_syp" | "price_usd" | "stock">): string | null {
+  const syp = Number(d.price_syp);
+  if (d.price_syp.trim() === "" || Number.isNaN(syp)) return "أدخل السعر بالليرة رقماً صحيحاً";
+  if (syp < 0) return "السعر بالليرة لا يمكن أن يكون سالباً";
+  if (d.price_usd.trim() !== "") {
+    const usd = Number(d.price_usd);
+    if (Number.isNaN(usd)) return "أدخل السعر بالدولار رقماً صحيحاً";
+    if (usd < 0) return "السعر بالدولار لا يمكن أن يكون سالباً";
+  }
+  const stock = Number(d.stock);
+  if (d.stock.trim() === "" || Number.isNaN(stock)) return "أدخل الكمية المتوفرة رقماً صحيحاً";
+  if (stock < 0) return "الكمية لا يمكن أن تكون سالبة";
+  return null;
+}
+
 function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: string; userId: string; onDone: () => void }) {
   const [d, setD] = useState(draft);
   const [file, setFile] = useState<File | null>(null);
@@ -250,6 +280,8 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    const invalid = validateProductDraft(d);
+    if (invalid) return void toast.error(invalid);
     setBusy(true);
     let photo_url = d.photo_url;
     if (file) {
@@ -260,7 +292,8 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
     }
     const row = {
       name: d.name.trim(), category: d.category, description: d.description.trim() || null, unit: d.unit,
-      price_syp: Number(d.price_syp) || 0, price_usd: Number(d.price_usd) || 0, stock: Number(d.stock) || 0,
+      // الأسعار والكمية تحقق منها validateProductDraft أعلاه، فلا حاجة لـ || 0 الصامت.
+      price_syp: Number(d.price_syp), price_usd: d.price_usd.trim() === "" ? 0 : Number(d.price_usd), stock: Number(d.stock),
       photo_url, updated_at: new Date().toISOString(),
     };
     const saveRow = (withDescription: boolean) => {
@@ -297,7 +330,7 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       )}
       <div className="grid grid-cols-2 gap-2">
         <label className="text-lg font-bold">السعر بالليرة<input className={fieldCls} inputMode="decimal" value={d.price_syp} onChange={set("price_syp")} required /></label>
-        <label className="text-lg font-bold">السعر بالدولار<input className={fieldCls} inputMode="decimal" value={d.price_usd} onChange={set("price_usd")} required /></label>
+        <label className="text-lg font-bold">السعر بالدولار (اختياري)<input className={fieldCls} inputMode="decimal" value={d.price_usd} onChange={set("price_usd")} /></label>
       </div>
       <label className="block text-lg font-bold">الكمية المتوفرة<input className={fieldCls} inputMode="decimal" value={d.stock} onChange={set("stock")} required /></label>
       <div className="grid grid-cols-2 gap-2">

@@ -38,7 +38,7 @@ function cheapestToday(offers: Offer[]) {
 }
 
 
-function Home() {
+export function Home() {
   const { user } = useAuth();
   const pos = useBuyerLocation();
   const offers = useQuery({ queryKey: ["offers", "all"], queryFn: () => fetchOffers({}) });
@@ -46,6 +46,7 @@ function Home() {
   const sortedShops = [...(shops.data ?? [])].sort(
     (a, b) => (shopDistance(a, pos) ?? 999) - (shopDistance(b, pos) ?? 999),
   );
+  const cheapest = cheapestToday(offers.data ?? []);
 
 
   return (
@@ -90,7 +91,7 @@ function Home() {
       <section>
         <h2 className="mb-3 text-xl font-bold">💰 الأرخص اليوم</h2>
         <div className="flex gap-3 overflow-x-auto pb-2">
-          {cheapestToday(offers.data ?? []).map((o) => (
+          {cheapest.map((o) => (
             <Link
               key={o.id}
               to="/product/$productId"
@@ -105,12 +106,18 @@ function Home() {
             </Link>
           ))}
           {offers.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
+          {!offers.isLoading && cheapest.length === 0 && (
+            <p className="text-muted-foreground">لا توجد منتجات بعد</p>
+          )}
         </div>
       </section>
 
 
       <section>
         <h2 className="mb-3 text-xl font-bold">🏪 الدكاكين القريبة منك</h2>
+        {shops.data && shops.data.length === 0 && (
+          <p className="text-muted-foreground">لا توجد دكاكين بعد</p>
+        )}
         <ul className="space-y-2">
           {sortedShops.map((s) => (
             <li key={s.id}>
