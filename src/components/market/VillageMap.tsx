@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { VILLAGE_BOUNDS, VILLAGE_CENTER, type Shop, isShopOpen, directionsLink } from "@/lib/market";
+import { VILLAGE_BOUNDS, VILLAGE_CENTER, type Shop, isShopOpen, directionsLink, escapeHtml } from "@/lib/market";
 
 type Props = {
   shops?: Shop[];
@@ -36,7 +36,7 @@ function pin(label: string, open: boolean) {
   const dot = open ? "#c6ff7a" : "#d6d3d1";
   return L.divIcon({
     className: "",
-    html: `<div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center"><div style="display:flex;align-items:center;gap:6px;background:${bg};color:#fff;padding:6px 10px;border:3px solid #1b1b1b;border-radius:0;font-family:monospace;font-weight:900;font-size:13px;white-space:nowrap;text-shadow:1px 1px 0 rgba(0,0,0,.45);box-shadow:4px 4px 0 rgba(0,0,0,.45)"><span style="width:10px;height:10px;background:${dot};border:2px solid #1b1b1b"></span>🏪 ${label}</div><div style="width:12px;height:12px;background:${bg};border:3px solid #1b1b1b;border-top:none;box-shadow:4px 4px 0 rgba(0,0,0,.45)"></div></div>`,
+    html: `<div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center"><div style="display:flex;align-items:center;gap:6px;background:${bg};color:#fff;padding:6px 10px;border:3px solid #1b1b1b;border-radius:0;font-family:monospace;font-weight:900;font-size:13px;white-space:nowrap;text-shadow:1px 1px 0 rgba(0,0,0,.45);box-shadow:4px 4px 0 rgba(0,0,0,.45)"><span style="width:10px;height:10px;background:${dot};border:2px solid #1b1b1b"></span>🏪 ${escapeHtml(label)}</div><div style="width:12px;height:12px;background:${bg};border:3px solid #1b1b1b;border-top:none;box-shadow:4px 4px 0 rgba(0,0,0,.45)"></div></div>`,
     iconSize: [0, 0],
   });
 }
@@ -107,7 +107,7 @@ export default function VillageMap({ shops = [], height = 260, picked, onPick }:
       const open = isShopOpen(s);
       L.marker([s.lat, s.lng], { icon: pin(s.name, open) })
         .bindPopup(
-          `<div dir="rtl" style="text-align:right;font-size:14px;line-height:1.7"><b style="font-size:15px">${s.name}</b><br/>${s.address}<br/><span style="color:${open ? "#15803d" : "#78716c"};font-weight:700">${open ? "مفتوح الآن" : "مغلق الآن"}</span><br/><a href="${directionsLink(s)}" target="_blank" rel="noopener">الاتجاهات في خرائط جوجل</a></div>`,
+          `<div dir="rtl" style="text-align:right;font-size:14px;line-height:1.7"><b style="font-size:15px">${escapeHtml(s.name)}</b><br/>${escapeHtml(s.address)}<br/><span style="color:${open ? "#15803d" : "#78716c"};font-weight:700">${open ? "مفتوح الآن" : "مغلق الآن"}</span><br/><a href="${directionsLink(s)}" target="_blank" rel="noopener">الاتجاهات في خرائط جوجل</a></div>`,
         )
         .addTo(g);
     }
