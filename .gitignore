@@ -35,3 +35,6 @@ dist-ssr
 android/
 *.keystore
 *.jks
+
+# Environment secrets (لا تُلتزم ملفات البيئة أبداً — القيم في أسرار GitHub)
+.env
