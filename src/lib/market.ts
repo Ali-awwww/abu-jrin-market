@@ -224,6 +224,24 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+/**
+ * يهرّب محارف LIKE الخاصة (% و _ و \) في عبارة بحث حتى تُعامل كنص حرفي
+ * لا كبدائل — فبدونها يطابق «100%» أي نص فيه «100» متبوعاً بأي شيء.
+ * الشرطة المائلة للخلف هي محرف الهروب الافتراضي في LIKE في Postgres.
+ */
+export function escapeLike(text: string): string {
+  return text.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+/**
+ * مرشّح OR للبحث في المنتجات: يطابق اسم المنتج أو وصفه أو اسم دكانه.
+ * يُمرَّر كما هو إلى ‎.or()‎ في Supabase/PostgREST.
+ */
+export function searchOrFilter(q: string): string {
+  const pattern = `%${escapeLike(q.trim())}%`;
+  return `name.ilike.${pattern},description.ilike.${pattern},shop.name.ilike.${pattern}`;
+}
 export function phoneToEmail(phone: string) { // Synthetic email, never mailed; domain must resolve in DNS (Supabase validates it).
   return `${intlPhone(phone)}@bgthgxflcrikwbybvebz.supabase.co`;
 }
@@ -271,7 +289,9 @@ export async function deleteProduct(p: { id: string; shop_id: string; photo_url:
 
 export async function fetchOffers(filter: { q?: string | undefined; category?: string | undefined }) {
   let query = supabase.from("products").select("*, shop:shops!inner(*)").eq("visible", true);
-  if (filter.q) query = query.ilike("name", `%${filter.q.trim()}%`);
+  // البحث يطابق اسم المنتج أو وصفه أو اسم الدكان،
+  // ومحارف LIKE الخاصة في العبارة مهرّبة فلا تعمل كبدائل.
+  if (filter.q?.trim()) query = query.or(searchOrFilter(filter.q));
   if (filter.category) query = query.eq("category", filter.category);
   const { data, error } = await query;
   if (error) throw error;
