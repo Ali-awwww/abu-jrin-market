@@ -18,6 +18,7 @@ export type Database = {
         Row: {
           phone: string
         }
+        ComputedFields: never
         Insert: {
           phone: string
         }
@@ -29,7 +30,6 @@ export type Database = {
       products: {
         Row: {
           category: string
-          description: string | null
           id: string
           name: string
           photo_url: string | null
@@ -41,9 +41,9 @@ export type Database = {
           updated_at: string
           visible: boolean
         }
+        ComputedFields: never
         Insert: {
           category?: string
-          description?: string | null
           id?: string
           name: string
           photo_url?: string | null
@@ -57,7 +57,6 @@ export type Database = {
         }
         Update: {
           category?: string
-          description?: string | null
           id?: string
           name?: string
           photo_url?: string | null
@@ -86,6 +85,7 @@ export type Database = {
           id: string
           phone: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           full_name?: string | null
@@ -116,6 +116,7 @@ export type Database = {
           phone: string
           status: Database["public"]["Enums"]["shop_status"]
         }
+        ComputedFields: never
         Insert: {
           address?: string
           close_time?: string
@@ -154,6 +155,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
@@ -213,7 +215,7 @@ export type Tables<
     ? R
     : never
   : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
-      DefaultSchema["Views"])
+        DefaultSchema["Views"])
     ? (DefaultSchema["Tables"] &
         DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
         Row: infer R
