@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATEGORIES, categoryByName, categoryDescription, cheapestId, escapeHtml, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, shouldShowPhotoReminder, snoozePhotoReminder, whatsappLink, type Offer } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, cheapestId, escapeHtml, escapeLike, intlPhone, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, searchOrFilter, shouldShowPhotoReminder, snoozePhotoReminder, whatsappLink, type Offer } from "@/lib/market";
 
 const shop = { id: "s", owner_id: null, name: "x", owner_name: "x", phone: "963944000001", address: "", lat: null, lng: null, open_time: "08:00", close_time: "20:00", status: "approved" as const };
 
@@ -70,6 +70,36 @@ describe("market rules", () => {
   it("photo reminder snooze lasts 5 hours without throwing", () => {
     expect(() => snoozePhotoReminder("p-snooze-test")).not.toThrow();
     expect(isPhotoReminderSnoozed("p-snooze-test", Date.now() + 6 * 3600_000)).toBe(false);
+  });
+  it("tel: links use the international form for local numbers", () => {
+    // الرقم المحلي 0944… يجب أن يصير ‎+963944…‎ في رابط tel:،
+    // وإلا اتصل الهاتف برقم محلي خاطئ من خارج سوريا.
+    expect(`tel:+${intlPhone("0944000001")}`).toBe("tel:+963944000001");
+    // رقم بلا صفر أول وبلا بادئة دولية يُترك كما هو: لا يمكن معرفة أنه سوري.
+    expect(`tel:+${intlPhone("944000001")}`).toBe("tel:+944000001");
+    expect(`tel:+${intlPhone("963944000001")}`).toBe("tel:+963944000001");
+    expect(`tel:+${intlPhone("+963944000001")}`).toBe("tel:+963944000001");
+    expect(`tel:+${intlPhone("00963944000001")}`).toBe("tel:+963944000001");
+    expect(`tel:+${intlPhone("0944-000-001")}`).toBe("tel:+963944000001");
+  });
+  it("escapeLike neutralises LIKE wildcards and the escape itself", () => {
+    expect(escapeLike("100%")).toBe("100\\%");
+    expect(escapeLike("a_b")).toBe("a\\_b");
+    expect(escapeLike("a\\b")).toBe("a\\\\b");
+    expect(escapeLike("100%_خصم\\")).toBe("100\\%\\_خصم\\\\");
+    expect(escapeLike("بطاطا")).toBe("بطاطا");
+    expect(escapeLike("")).toBe("");
+  });
+  it("search matches product name, description and shop name", () => {
+    expect(searchOrFilter("بطاطا")).toBe(
+      "name.ilike.%بطاطا%,description.ilike.%بطاطا%,shop.name.ilike.%بطاطا%",
+    );
+    expect(searchOrFilter("  بطاطا  ")).toBe(
+      "name.ilike.%بطاطا%,description.ilike.%بطاطا%,shop.name.ilike.%بطاطا%",
+    );
+    expect(searchOrFilter("100%")).toBe(
+      "name.ilike.%100\\%%,description.ilike.%100\\%%,shop.name.ilike.%100\\%%",
+    );
   });
   it("escapeHtml renders shop text as text, never as markup", () => {
     expect(escapeHtml("<img src=x onerror=alert(1)>")).toBe("&lt;img src=x onerror=alert(1)&gt;");
