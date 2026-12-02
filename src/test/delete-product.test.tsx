@@ -161,7 +161,5 @@ describe("delete product", () => {
       const res = await renewProduct(product);
       expect(res.ok).toBe(false);
       expect(res.error).toBe("row-level security");
-    });
-  
-      
+    });       
   });
