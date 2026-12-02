@@ -67,5 +67,4 @@ it("shows the cash-on-delivery-only safety warning", () => {
     screen.getByText("ادفع نقداً عند الاستلام فقط — لا تحوّل أي مبلغ مقدماً لأي سبب"),
   ).toBeInTheDocument();
 });
-
 });
