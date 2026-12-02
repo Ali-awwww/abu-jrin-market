@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { deleteProduct, setProductVisible, type Product } from "@/lib/market";
+import { deleteProduct, renewProduct, setProductVisible, type Product } from "@/lib/market";
 import { DeleteProductButton } from "@/routes/my-shop";
 
 const deleteEq2 = vi.hoisted(() => vi.fn());
@@ -147,4 +147,21 @@ describe("delete product", () => {
     expect(res.ok).toBe(false);
     expect(res.error).toBe("row-level security");
   });
-});
+  it("renew touches only updated_at and is scoped to the product inside its own shop", async () => {
+    const res = await renewProduct(product);
+    expect(res.ok).toBe(true);
+    expect(fromFn).toHaveBeenCalledWith("products");
+    expect(updateFn).toHaveBeenCalledWith({ updated_at: expect.any(String)});
+    expect(updateEq1).toHaveBeenCalledWith("id", "p-1");
+    expect(updateEq2).toHaveBeenCalledWith("shop_id", "shop-1");
+  });
+
+    it("a failed renew reports not-ok", async () => {
+      updateEq2.mockResolvedValue({ error: { message: "row-level security"}});
+      const res = await renewProduct(product);
+      expect(res.ok).toBe(false);
+      expect(res.error).toBe("row-level security");
+    });
+  
+      
+  });
