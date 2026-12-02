@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 import { askAssistant } from "@/lib/assistant";
-import { formatSyp, formatUsd, whatsappLink, type Offer } from "@/lib/market";
+import { formatSyp, formatUsd, intlPhone, whatsappLink, type Offer } from "@/lib/market";
 
 type Message = {
   id: string;
@@ -373,7 +373,7 @@ export function Assistant() {
 
                         <div className="flex gap-2 pt-1">
                           <a
-                            href={`tel:${offer.shop.phone}`}
+                            href={`tel:+${intlPhone(offer.shop.phone)}`}
                             className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 transition-colors"
                           >
                             <Phone className="h-3.5 w-3.5" />
