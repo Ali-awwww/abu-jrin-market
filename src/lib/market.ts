@@ -227,6 +227,23 @@ export async function withPhotoUrls<T extends { photo_url: string | null }>(item
   return items.map((i) => ({ ...i, photoSrc: (i.photo_url && map.get(i.photo_url)) || null }));
 }
 
+/**
+ * حذف منتج من دكان مالكه فقط.
+ * النطاق: صف المنتج داخل دكان المالك (.eq("id").eq("shop_id"))، وتفرض سياسة RLS
+ * "owner deletes products" الملكية أيضاً على الخادم (الدكان مملوك لـ auth.uid()).
+ * بعد نجاح حذف الصف تُحذف صورة المنتج من التخزين (سياسة "owners delete photos"
+ * تسمح بذلك للمالك)؛ فشل حذف الصورة لا يلغي حذف المنتج ولا يُظهر خطأً.
+ * لا يُحذف أي صف قبل تأكيد الخادم: عند الخطأ يُعاد { ok: false } ويبقى المنتج.
+ */
+export async function deleteProduct(p: { id: string; shop_id: string; photo_url: string | null }): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.from("products").delete().eq("id", p.id).eq("shop_id", p.shop_id);
+  if (error) return { ok: false, error: error.message };
+  if (p.photo_url) {
+    await supabase.storage.from("product-photos").remove([p.photo_url]);
+  }
+  return { ok: true };
+}
+
 export async function fetchOffers(filter: { q?: string | undefined; category?: string | undefined }) {
   let query = supabase.from("products").select("*, shop:shops!inner(*)").eq("visible", true);
   if (filter.q) query = query.ilike("name", `%${filter.q.trim()}%`);
