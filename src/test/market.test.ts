@@ -65,7 +65,7 @@ describe("market rules", () => {
     expect(shouldShowPhotoReminder({ id: "p-old-photo", updated_at: old, photo_url: "x.jpg" })).toBe(true);
     expect(shouldShowPhotoReminder({ id: "p-old-nophoto", updated_at: old, photo_url: null })).toBe(false);
     expect(shouldShowPhotoReminder({ id: "p-recent-photo", updated_at: recent, photo_url: "x.jpg" })).toBe(false);
-    expect(shouldShowPhotoReminder({ id: "p-old-nodate", updated_at: undefined, photo_url: "x.jpg" })).toBe(false);
+    expect(shouldShowPhotoReminder({ id: "p-old-nodate", photo_url: "x.jpg" })).toBe(false);
   });
   it("photo reminder snooze lasts 5 hours without throwing", () => {
     expect(() => snoozePhotoReminder("p-snooze-test")).not.toThrow();

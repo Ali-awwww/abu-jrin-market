@@ -61,7 +61,7 @@ function MyShop() {
       <p className="text-5xl">❌</p><h1 className="text-2xl font-extrabold">{shop.data.name}</h1>
         <p className="text-xl">تم رفض طلب تسجيل دكانك.</p>
         <p className="text-muted-foreground">يمكنك تقديم طلب جديد بعد مراجعة بيانات دكانك.</p>
-        <Button size="xl" className="mt-2 w-full" onClick={async () => { const { error } = await supabase.from("shops").delete().eq("id", shop.data.id); if (error) return void toast.error("تعذر تقديم طلب جديد"); void shop.refetch(); }}>تقديم طلب جديد</Button>
+        <Button size="xl" className="mt-2 w-full" onClick={async () => { const { error } = await supabase.from("shops").delete().eq("id", shop.data!.id); if (error) return void toast.error("تعذر تقديم طلب جديد"); void shop.refetch(); }}>تقديم طلب جديد</Button>
       </main>
       );
   return <Dashboard shop={shop.data} userId={user.id} />;
@@ -264,7 +264,7 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       photo_url, updated_at: new Date().toISOString(),
     };
     const saveRow = (withDescription: boolean) => {
-      const payload = withDescription ? row : { ...row, description: undefined as string | null | undefined };
+      const { description: _omit, ...rest } = row; const payload = withDescription ? row : rest;
       return d.id
         ? supabase.from("products").update(payload).eq("id", d.id)
         : supabase.from("products").insert({ ...payload, shop_id: shopId });

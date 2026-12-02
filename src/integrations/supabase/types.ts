@@ -30,6 +30,7 @@ export type Database = {
       products: {
         Row: {
           category: string
+          description: string | null
           id: string
           name: string
           photo_url: string | null
@@ -44,6 +45,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           category?: string
+          description?: string | null
           id?: string
           name: string
           photo_url?: string | null
@@ -57,6 +59,7 @@ export type Database = {
         }
         Update: {
           category?: string
+          description?: string | null
           id?: string
           name?: string
           photo_url?: string | null

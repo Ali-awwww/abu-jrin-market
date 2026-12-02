@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { fetchOffers, type Offer } from "./market";
 
-export function parseAssistantQuery(text: string): { product?: string; shop?: string } {
+export function parseAssistantQuery(text: string): { product?: string | undefined; shop?: string | undefined } {
   if (!text) return {};
   let clean = text.trim();
   const fillers = [
