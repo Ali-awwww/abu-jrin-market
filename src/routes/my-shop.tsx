@@ -9,7 +9,7 @@ import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, deleteProduct, formatSyp, formatUsd, isValidTimeHHMM, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, deleteProduct, formatSyp, formatUsd, isValidTimeHHMM, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -126,7 +126,7 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
     qc.invalidateQueries({ queryKey: ["offers"] });
   };
   async function toggle(p: Product) {
-    await supabase.from("products").update({ visible: !p.visible }).eq("id", p.id);
+    await setProductVisible(p, !p.visible);
     refresh();
   }
   function startEdit(p: Product) {
