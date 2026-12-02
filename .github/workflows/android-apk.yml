@@ -42,6 +42,11 @@ jobs:
       - name: تثبيت الاعتماديات
         run: bun install
       - name: بناء نسخة الويب (SPA)
+        # VITE_* تُحقن من أسرار GitHub (لا .env ملتزم بعد v1.5.4)؛
+        # Vite يستبدل import.meta.env بهذه القيم وقت البناء.
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
           bun run build
           # وضع SPA في TanStack Start يولّد قالب التطبيق باسم _shell.html داخل dist/client
@@ -67,10 +72,10 @@ jobs:
           grep -q 'android.permission.RECORD_AUDIO' "$MANIFEST"
       - name: ضبط إصدار أندرويد (versionCode و versionName)
         run: |
-          sed -i 's/versionCode 1/versionCode 8/g' android/app/build.gradle
-          sed -i 's/versionCode 2/versionCode 8/g' android/app/build.gradle
-          sed -i 's/versionName "1.0"/versionName "1.5.3"/g' android/app/build.gradle
-          sed -i 's/versionName "1.2"/versionName "1.5.3"/g' android/app/build.gradle
+          sed -i 's/versionCode 1/versionCode 9/g' android/app/build.gradle
+          sed -i 's/versionCode 2/versionCode 9/g' android/app/build.gradle
+          sed -i 's/versionName "1.0"/versionName "1.5.4"/g' android/app/build.gradle
+          sed -i 's/versionName "1.2"/versionName "1.5.4"/g' android/app/build.gradle
       - name: بناء APK بتوقيع Release
         run: |
           cd android
@@ -94,8 +99,8 @@ jobs:
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | head -1)"
           "$AAPT2" dump badging "$APK" | grep -E "^package:|^application-label:"
           "$AAPT2" dump badging "$APK" | grep -q "android.permission.RECORD_AUDIO"
-          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='8'"
-          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionName='1.5.3'"
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionCode='9'"
+          "$AAPT2" dump badging "$APK" | grep -E "^package:" | grep -q "versionName='1.5.4'"
       - name: Publish release
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -103,4 +108,4 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
-          gh release create "$TAG" "$APK" --title "$TAG" --notes "v1.5.3 — صاحب الدكان يعدّل ساعات العمل بعد التسجيل" || true
+          gh release create "$TAG" "$APK" --title "$TAG" --notes "v1.5.4 — إصلاح سطر مفتاح Supabase المشوّه ونقل VITE_* إلى أسرار GitHub" || true
