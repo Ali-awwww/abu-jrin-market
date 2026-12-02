@@ -1,7 +1,7 @@
 {
   "name": "tanstack_start_ts",
-  "version": "1.5.6",
-  "versionCode": 11,
+  "version": "1.5.7",
+  "versionCode": 12,
   "private": true,
   "sideEffects": false,
   "type": "module",
