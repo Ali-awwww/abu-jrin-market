@@ -6,7 +6,7 @@ import { OpenBadge } from "./OpenBadge";
 import { DemoBadge } from "./DemoBadge";
 import { ProductImage } from "./ProductImage";
 import {
-  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, isExpiringSoon, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
+  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
 } from "@/lib/market";
 import { isFavoriteProduct, toggleFavoriteProduct } from "@/lib/local";
 
@@ -17,6 +17,10 @@ export function OfferCard({
   const out = offer.stock <= 0;
   // الدكان المغلق مؤقتاً (101): تتوقف أزرار الحجز والتواصل عنه مؤقتاً.
   const tempClosed = isShopTemporarilyClosed(s);
+  // N3: منتج منتهٍ — بلا أزرار اتصال/حجز واتساب (صفحة المنتج تعرض
+  // البطاقة مع fetchProduct بلا تصفية، فكانت الثغرة هنا حقيقية).
+  // شارة «منتهٍ» ظاهرة، والمفضلة والاتجاهات تبقيان.
+  const expired = isProductExpired(offer);
   const [fav, setFav] = useState(() => isFavoriteProduct(offer.id));
   const toggleFav = () => {
     const on = toggleFavoriteProduct(offer.id);
@@ -32,6 +36,7 @@ export function OfferCard({
         {nearest && <span className="rounded-full bg-primary px-3 py-1 text-sm font-bold text-primary-foreground">📍 الأقرب</span>}
         {offer.condition === "used" && <span className="rounded-full bg-secondary px-3 py-1 text-sm font-bold">مستعمل</span>}
         {isExpiringSoon(offer) && <span className="rounded-full bg-accent px-3 py-1 text-sm font-bold text-accent-foreground">⏳ قارب على الانتهاء</span>}
+        {expired && <span className="rounded-full bg-destructive px-3 py-1 text-sm font-bold text-destructive-foreground">منتهٍ — لا يُعرض للبيع</span>}
         <button
           type="button"
           onClick={toggleFav}
@@ -67,7 +72,9 @@ export function OfferCard({
         <p className="text-base text-muted-foreground" dir="ltr" style={{ textAlign: "right" }}>📞 {s.phone}</p>
         <OpenBadge shop={s} />
       </div>
-      {tempClosed ? (
+      {expired ? (
+        <p className="mt-3 rounded-xl bg-muted p-3 text-center text-base font-bold">هذا المنتج منتهي الصلاحية — لا حجز ولا تواصل عنه</p>
+      ) : tempClosed ? (
         <p className="mt-3 rounded-xl bg-muted p-3 text-center text-base font-bold">الدكان مغلق مؤقتاً — الحجز والتواصل متوقفان حتى يعود</p>
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-2">
