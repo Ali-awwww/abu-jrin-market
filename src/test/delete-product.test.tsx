@@ -147,19 +147,20 @@ describe("delete product", () => {
     expect(res.ok).toBe(false);
     expect(res.error).toBe("row-level security");
   });
+
   it("renew touches only updated_at and is scoped to the product inside its own shop", async () => {
     const res = await renewProduct(product);
     expect(res.ok).toBe(true);
     expect(fromFn).toHaveBeenCalledWith("products");
-    expect(updateFn).toHaveBeenCalledWith({ updated_at: expect.any(String)});
+    expect(updateFn).toHaveBeenCalledWith({ updated_at: expect.any(String) });
     expect(updateEq1).toHaveBeenCalledWith("id", "p-1");
     expect(updateEq2).toHaveBeenCalledWith("shop_id", "shop-1");
   });
 
-    it("a failed renew reports not-ok", async () => {
-      updateEq2.mockResolvedValue({ error: { message: "row-level security"}});
-      const res = await renewProduct(product);
-      expect(res.ok).toBe(false);
-      expect(res.error).toBe("row-level security");
-    });       
+  it("a failed renew reports not-ok", async () => {
+    updateEq2.mockResolvedValue({ error: { message: "row-level security" } });
+    const res = await renewProduct(product);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("row-level security");
   });
+});
