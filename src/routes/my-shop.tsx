@@ -385,7 +385,7 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       savedWithoutNewColumns = true;
     }
     setBusy(false);
-    if (res.error) return void toast.error("تعذّر الحفظ");
+    if (res.error) return void toast.error("تعذر الحفظ");
     toast.success(savedWithoutNewColumns ? "تم الحفظ، لكن الحقول الجديدة (الحالة/الانتهاء/السعر القديم) تحتاج تطبيق الترحيل في قاعدة البيانات" : "تم الحفظ");
     onDone();
   }
