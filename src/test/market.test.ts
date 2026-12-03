@@ -105,36 +105,36 @@ describe("market rules", () => {
     const pos: [number, number] = [36.0475, 37.4508];
     const dated = (id: string, updated_at?: string): Offer => {
       const o = offer(id, 7000);
-      if (updated_at!== undefined) o.updated_at = updated_at;
+      if (updated_at !== undefined) o.updated_at = updated_at;
       return o;
     };
     const sorted = sortOffers(
       [dated("old", "2026-11-01T00:00:00.000Z"), dated("new", "2026-12-02T00:00:00.000Z"), dated("nodate", undefined)],
       "newest",
       pos,
-      );
+    );
     expect(sorted.map((o) => o.id)).toEqual(["new", "old", "nodate"]);
   });
-    it("same-name comparison keeps only the exact name, cheapest first", () => {
-      const a = {...offer("a", 8000), name: "بطاطا"};
-      const b = {...offer("b", 7000), name: "بطاطا"};
-      const c = {...offer("c", 5000), name: "بطاطا حلوة"};
-      expect(sameNameOffers([a, b, c], "بطاطا").map((o) => o.id)).toEqual(["b", "a"]);
-      expect(sameNameOffers([a, b, c], " بطاطا ").map((o) => o.id)).toEqual(["b", "a"]);
-      expect(sameNameOffers([c], "بطاطا").toEqual([]);
-    });
-    it("renew is free once per 24 hours per product, independently", () => {
-      const now = Date.now();
-      const id = `p-renew-test-${now}`;
-      expect(canRenewProduct(id, now)).toBe(true);
-      markProductRenewed(id, now);
-      expect(canRenewProduct(id, now)).toBe(false);
-      expect(canRenewProduct(id, now + 23 * 3600_000)).toBe(false);
-      expect(canRenewProduct(id, now + 24 * 3600_000)).toBe(true);
-      // منتج آخر لا يتأثر بتجديد هذا المنتج.
-      expect(canRenewProduct(`${id}-other`, now)).toBe(true);
-    });
-    it("escapeHtml renders shop text as text, never as markup", () => {
+  it("same-name comparison keeps only the exact name, cheapest first", () => {
+    const a = { ...offer("a", 8000), name: "بطاطا" };
+    const b = { ...offer("b", 7000), name: "بطاطا" };
+    const c = { ...offer("c", 5000), name: "بطاطا حلوة" };
+    expect(sameNameOffers([a, b, c], "بطاطا").map((o) => o.id)).toEqual(["b", "a"]);
+    expect(sameNameOffers([a, b, c], "  بطاطا  ").map((o) => o.id)).toEqual(["b", "a"]);
+    expect(sameNameOffers([c], "بطاطا")).toEqual([]);
+  });
+  it("renew is free once per 24 hours per product, independently", () => {
+    const now = Date.now();
+    const id = `p-renew-test-${now}`;
+    expect(canRenewProduct(id, now)).toBe(true);
+    markProductRenewed(id, now);
+    expect(canRenewProduct(id, now)).toBe(false);
+    expect(canRenewProduct(id, now + 23 * 3600_000)).toBe(false);
+    expect(canRenewProduct(id, now + 24 * 3600_000)).toBe(true);
+    // منتج آخر لا يتأثر بتجديد هذا المنتج.
+    expect(canRenewProduct(`${id}-other`, now)).toBe(true);
+  });
+  it("escapeHtml renders shop text as text, never as markup", () => {
     expect(escapeHtml("<img src=x onerror=alert(1)>")).toBe("&lt;img src=x onerror=alert(1)&gt;");
     expect(escapeHtml("<script>alert(1)</script>")).toBe("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(escapeHtml("دكان أبو أحمد & أولاده")).toBe("دكان أبو أحمد &amp; أولاده");
