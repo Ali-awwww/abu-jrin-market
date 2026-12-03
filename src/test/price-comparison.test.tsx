@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi} from "vitest";
-import { render, screen, waitFor} from "@testing-library/react";
-import { QueryClient, QueryClientProvider} from "@tanstack/react-query";
-import { PriceComparison} from "@/routes/product.$productId";
-import type { Offer} from "@/lib/market";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PriceComparison } from "@/routes/product.$productId";
+import type { Offer } from "@/lib/market";
 
 const fetchOffersMock = vi.hoisted(() => vi.fn());
 
@@ -10,21 +10,21 @@ const fetchOffersMock = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-router")>();
   return {
-...actual,
+    ...actual,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    Link: ({ to: _to, params: _params, search: _search, children,...rest}: any) => (
+    Link: ({ to: _to, params: _params, search: _search, children, ...rest }: any) => (
       // eslint-disable-next-line jsx-a11y/anchor-has-content
       <a {...rest}>{children}</a>
-),
-};
+    ),
+  };
 });
 
 vi.mock("@/lib/market", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/market")>();
   return {
-...actual,
+    ...actual,
     fetchOffers: (...args: unknown[]) => fetchOffersMock(...args),
-};
+  };
 });
 
 const shopA = {
@@ -41,7 +41,7 @@ const shopA = {
   status: "approved" as const,
 };
 
-const shopB = {...shopA, id: "s-b", name: "دكان أم خالد"};
+const shopB = { ...shopA, id: "s-b", name: "دكان أم خالد" };
 
 const offer = (id: string, shop: typeof shopA, name: string, price: number): Offer => ({
   id,
@@ -59,12 +59,12 @@ const offer = (id: string, shop: typeof shopA, name: string, price: number): Off
 });
 
 function renderComparison(name: string, currentId: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false}}});
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <PriceComparison name={name} currentId={currentId} />
     </QueryClientProvider>,
-);
+  );
 }
 
 beforeEach(() => {
@@ -75,21 +75,21 @@ describe("price comparison inside the product page", () => {
   it("lists other shops selling the exact same product, cheapest first", async () => {
     const current = offer("p-cur", shopA, "بطاطا", 7500);
     const otherCheap = offer("p-cheap", shopB, "بطاطا", 7000);
-    const otherDear = offer("p-dear", {...shopA, id: "s-c", name: "دكان أبو سليم"}, "بطاطا", 9000);
+    const otherDear = offer("p-dear", { ...shopA, id: "s-c", name: "دكان أبو سليم" }, "بطاطا", 9000);
     const similarName = offer("p-sim", shopB, "بطاطا حلوة", 5000);
     fetchOffersMock.mockResolvedValue([current, otherDear, otherCheap, similarName]);
     renderComparison("بطاطا", "p-cur");
     const heading = await screen.findByText("💰 قارن سعر بطاطا في كل الدكاكين");
     const section = heading.closest("section");
     expect(section).not.toBeNull();
-    const text = section!.textContent?? "";
+    const text = section!.textContent ?? "";
     // الاسم المشابه («بطاطا حلوة») ليس المنتج نفسه فلا يظهر.
     expect(text).not.toContain("بطاطا حلوة");
     // المنتج الحالي نفسه مستثنًى؛ يبقى دكانان آخران، الأرخص أولاً.
     expect(text.indexOf("دكان أم خالد")).toBeLessThan(text.indexOf("دكان أبو سليم"));
     expect(text).toContain("٧٬٠٠٠");
     expect(text).toContain("٩٬٠٠٠");
-});
+  });
 
   it("shows nothing when no other shop sells the same product", async () => {
     fetchOffersMock.mockResolvedValue([offer("p-cur", shopA, "بطاطا", 7500)]);
@@ -97,7 +97,7 @@ describe("price comparison inside the product page", () => {
     await waitFor(() => expect(fetchOffersMock).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText("جارِ تحميل المقارنة...")).not.toBeInTheDocument());
     expect(screen.queryByText(/قارن سعر/)).not.toBeInTheDocument();
-});
+  });
 
   it("shows nothing when the comparison query fails", async () => {
     fetchOffersMock.mockRejectedValue(new Error("network down"));
@@ -105,5 +105,5 @@ describe("price comparison inside the product page", () => {
     await waitFor(() => expect(fetchOffersMock).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText("جارِ تحميل المقارنة...")).not.toBeInTheDocument());
     expect(screen.queryByText(/قارن سعر/)).not.toBeInTheDocument();
-});
+  });
 });
