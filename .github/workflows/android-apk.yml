@@ -53,6 +53,10 @@ jobs:
           echo "الإصدار: $VERSION (versionCode $CODE)"
       - name: فحص الأنواع (typecheck)
         run: bun run typecheck
+      - name: تشغيل الاختبارات (vitest)
+        # يفشل بصوت عالٍ عند أي اختبار فاشل — قبل البناء لا بعده؛
+        # رقم الاختبارات كان تشغيلاً محلياً فقط لأن السير لم يحوه.
+        run: bun run test
       - name: بناء نسخة الويب (SPA)
         # VITE_* تُحقن من أسرار GitHub (لا .env ملتزم بعد v1.5.4)؛
         # Vite يستبدل import.meta.env بهذه القيم وقت البناء.
