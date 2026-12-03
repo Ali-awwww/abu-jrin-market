@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renewProductForOwner, toggleProductVisibility, validateProductDraft } from "@/routes/my-shop";
+import { renewProductForOwner, toggleProductAvailability, toggleProductVisibility, validateProductDraft } from "@/routes/my-shop";
 import type { Product } from "@/lib/market";
 
 const setVisibleMock = vi.hoisted(() => vi.fn());
+const setAvailableMock = vi.hoisted(() => vi.fn());
 const renewMock = vi.hoisted(() => vi.fn());
 const canRenewMock = vi.hoisted(() => vi.fn());
 const markRenewedMock = vi.hoisted(() => vi.fn());
@@ -29,6 +30,7 @@ vi.mock("@/lib/market", async (importOriginal) => {
   return {
     ...actual,
     setProductVisible: (...args: unknown[]) => setVisibleMock(...args),
+    setProductAvailable: (...args: unknown[]) => setAvailableMock(...args),
     renewProduct: (...args: unknown[]) => renewMock(...args),
     canRenewProduct: (...args: unknown[]) => canRenewMock(...args),
     markProductRenewed: (...args: unknown[]) => markRenewedMock(...args),
@@ -59,6 +61,7 @@ const draft = (over: Partial<{ price_syp: string; price_usd: string; stock: stri
 beforeEach(() => {
   vi.clearAllMocks();
   setVisibleMock.mockResolvedValue({ ok: true });
+  setAvailableMock.mockResolvedValue({ ok: true });
   renewMock.mockResolvedValue({ ok: true });
   canRenewMock.mockReturnValue(true);
 });
@@ -85,6 +88,42 @@ describe("toggle product visibility", () => {
   it("toggling a hidden product asks to show it", async () => {
     await toggleProductVisibility({ ...product, visible: false }, vi.fn());
     expect(setVisibleMock).toHaveBeenCalledWith({ ...product, visible: false }, true);
+  });
+});
+
+describe("toggle product availability (79)", () => {
+  it("an available product is flagged out of stock, with a success toast and refresh", async () => {
+    const onDone = vi.fn();
+    await toggleProductAvailability({ ...product, is_available: true }, onDone);
+    expect(setAvailableMock).toHaveBeenCalledWith({ ...product, is_available: true }, false);
+    expect(toastSuccess).toHaveBeenCalledWith("صار المنتج نافداً — لن يظهر كمتاح للمشترين");
+    expect(toastError).not.toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("a flagged-out product returns to available", async () => {
+    const onDone = vi.fn();
+    await toggleProductAvailability({ ...product, is_available: false }, onDone);
+    expect(setAvailableMock).toHaveBeenCalledWith({ ...product, is_available: false }, true);
+    expect(toastSuccess).toHaveBeenCalledWith("عاد المنتج متوفراً للمشترين");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("a product from before the migration (no flag) is flagged out of stock on first tap", async () => {
+    const onDone = vi.fn();
+    await toggleProductAvailability(product, onDone);
+    expect(setAvailableMock).toHaveBeenCalledWith(product, false);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed toggle shows an Arabic error and does not refresh", async () => {
+    setAvailableMock.mockResolvedValue({ ok: false, error: "row-level security" });
+    const onDone = vi.fn();
+    await toggleProductAvailability({ ...product, is_available: true }, onDone);
+    expect(setAvailableMock).toHaveBeenCalledWith({ ...product, is_available: true }, false);
+    expect(toastError).toHaveBeenCalledWith("تعذّر تغيير توفر المنتج");
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
   });
 });
 
