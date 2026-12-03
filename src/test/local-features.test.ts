@@ -3,7 +3,7 @@ import {
   addNotification, checkFollowedShopNewProducts, checkReopenedShops, checkRestocked,
   isComfortableView, isDataSaver, isFavoriteProduct, isFollowingShop, loadBookings,
   loadFollowedShops, loadNotifications, loadOpenAlerts, loadWaitlistProductIds,
-  resolvePickupTime, saveBooking, setComfortableView, setDataSaver, toggleFavoriteProduct, toggleFollowShop,
+  mergeServerBookingStatuses, resolvePickupTime, saveBooking, setComfortableView, setDataSaver, toggleFavoriteProduct, toggleFollowShop,
   toggleOpenAlert, toggleWaitlistProduct, unreadNotificationCount, updateBookingStatus,
   upcomingBookingReminders,
 } from "@/lib/local";
@@ -206,5 +206,100 @@ describe("local-first features (v1.5.9)", () => {
     const open = [{ id: "s-1", name: "دكان أبو أحمد", temp_closed: false, closed_until: null }];
     expect(checkReopenedShops(open)).toBe(1);
     expect(loadNotifications()[0]!.title).toContain("فتح دكان أبو أحمد");
+  });
+});
+
+describe("B1 hotfix: server booking statuses merge into the local list", () => {
+  const base = {
+    productId: "p-1",
+    productName: "بطاطا",
+    shopId: "s-1",
+    shopName: "دكان أبو أحمد",
+    qty: 2,
+    unit: "كغ",
+    pickupTime: "اليوم بعد ساعتين",
+    status: "pending" as const,
+  };
+
+  it("server confirmed overrides local pending — the B1 happy path", () => {
+    const b = saveBooking({ ...base, serverId: "srv-1" });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-1", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null },
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.id).toBe(b.id);
+    expect(merged[0]!.status).toBe("confirmed");
+    // الدمج نقي: النسخة المحلية نفسها لا تتغير.
+    expect(loadBookings()[0]!.status).toBe("pending");
+  });
+
+  it("server picked_up overrides local confirmed", () => {
+    saveBooking({ ...base, serverId: "srv-2", status: "confirmed" });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-2", status: "picked_up", pickup_time: "اليوم بعد ساعتين", pickup_at: null },
+    ]);
+    expect(merged[0]!.status).toBe("picked_up");
+  });
+
+  it("unknown server status is ignored — local status kept, never a bogus status", () => {
+    saveBooking({ ...base, serverId: "srv-3" });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-3", status: "bogus", pickup_time: "اليوم بعد ساعتين", pickup_at: null },
+    ]);
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("server row with no local match creates no phantom booking", () => {
+    saveBooking({ ...base, serverId: "srv-4" });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-unknown", status: "confirmed", pickup_time: "غداً صباحاً", pickup_at: null },
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("guest booking without serverId is untouched — even by a row with the same local id", () => {
+    const guest = saveBooking({ ...base }); // بلا serverId
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: guest.id, status: "confirmed", pickup_time: "غداً صباحاً", pickup_at: null },
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.status).toBe("pending");
+    expect(merged[0]!.pickupTime).toBe("اليوم بعد ساعتين");
+  });
+
+  it("server pickup_at updates the merged pickup time used by reminders", () => {
+    const now = Date.now();
+    // محلياً بعد 5 ساعات: بلا تذكير. الخادم يقول بعد ساعة: يظهر التذكير.
+    saveBooking({ ...base, serverId: "srv-5", pickupAt: now + 5 * 3600_000 });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-5", status: "confirmed", pickup_time: "اليوم بعد ساعة", pickup_at: new Date(now + 3600_000).toISOString() },
+    ]);
+    expect(merged[0]!.pickupTime).toBe("اليوم بعد ساعة");
+    expect(resolvePickupTime(merged[0]!)).toBe(now + 3600_000);
+    expect(upcomingBookingReminders(now, merged)).toHaveLength(1);
+    expect(upcomingBookingReminders(now)).toHaveLength(0); // النسخة المحلية وحدها ما زالت بعيدة.
+  });
+
+  it("S1: server picked_up / no_show bookings produce no reminder", () => {
+    const now = Date.now();
+    saveBooking({ ...base, serverId: "srv-6", status: "confirmed", pickupAt: now + 3600_000 });
+    saveBooking({ ...base, productId: "p-2", serverId: "srv-7", status: "confirmed", pickupAt: now + 3600_000 });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-6", status: "picked_up", pickup_time: "اليوم بعد ساعة", pickup_at: new Date(now + 3600_000).toISOString() },
+      { id: "srv-7", status: "no_show", pickup_time: "اليوم بعد ساعة", pickup_at: new Date(now + 3600_000).toISOString() },
+    ]);
+    expect(merged.map((b) => b.status).sort()).toEqual(["no_show", "picked_up"]);
+    expect(upcomingBookingReminders(now, merged)).toHaveLength(0);
+  });
+
+  it("S1: server-confirmed booking within 2 hours still reminds from the merged list", () => {
+    const now = Date.now();
+    saveBooking({ ...base, serverId: "srv-8", pickupAt: now + 3600_000 });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-8", status: "confirmed", pickup_time: "اليوم بعد ساعة", pickup_at: new Date(now + 3600_000).toISOString() },
+    ]);
+    expect(merged[0]!.status).toBe("confirmed");
+    expect(upcomingBookingReminders(now, merged)).toHaveLength(1);
   });
 });
