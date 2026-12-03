@@ -2,14 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Camera, Eye, EyeOff, ImagePlus, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Camera, Eye, EyeOff, ImagePlus, PackageCheck, PackageX, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, isValidExpiryDate, isValidTimeHHMM, markProductRenewed, renewProduct, renewServerBlockedUntil, renewWaitLabel, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, isValidExpiryDate, isValidTimeHHMM, markProductRenewed, renewProduct, renewServerBlockedUntil, renewWaitLabel, setProductAvailable, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -121,6 +121,21 @@ export async function toggleProductVisibility(p: Product, onDone: () => void): P
 }
 
 /**
+ * مبدّل توفر المنتج بضغطة واحدة (79 — v1.5.11): متوفر / نافد.
+ * يقلب مبدّل is_available نفسه — لا الكمية ولا التوفر المشتق
+ * (كمية صفر تبقي المنتج نافداً ولو كان المبدّل مفتوحاً). الكمية
+ * لا تُمسّ أبداً، فإعادة المبدّل تعيد المنتج كما كان. الفشل يُظهر
+ * خطأً عربياً ولا يحدّث القائمة.
+ */
+export async function toggleProductAvailability(p: Product, onDone: () => void): Promise<void> {
+  const next = p.is_available === false; // كان نافداً بالمبدّل → يعود متوفراً.
+  const res = await setProductAvailable(p, next);
+  if (!res.ok) return void toast.error("تعذّر تغيير توفر المنتج");
+  toast.success(next ? "عاد المنتج متوفراً للمشترين" : "صار المنتج نافداً — لن يظهر كمتاح للمشترين");
+  onDone();
+}
+
+/**
  * جدّد منتجاً (مرة واحدة كل 24 ساعة): يلمس updated_at فيرفع المنتج إلى
  * أعلى قائمة «وصل حديثاً». الحد يُفرض من الخادم نفسه أولاً (updated_at
  * قبل أقل من 24 ساعة يرفض مع موعد الإتاحة — متابعة v1.5.8 رقم 2)،
@@ -155,6 +170,9 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
   };
   async function toggle(p: Product) {
     await toggleProductVisibility(p, refresh);
+  }
+  async function toggleAvailability(p: Product) {
+    await toggleProductAvailability(p, refresh);
   }
   async function renew(p: Product) {
     await renewProductForOwner(p, refresh);
@@ -193,6 +211,9 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
                   {formatSyp(p.price_syp)} · {formatUsd(p.price_usd)} / {p.unit}
                 </p>
                 <p className="text-sm text-muted-foreground">الكمية: {p.stock}{p.condition === "used" ? " · مستعمل" : ""}{p.expiry_date ? ` · ينتهي ${p.expiry_date}` : ""}</p>
+                <p className={`text-sm font-bold ${isProductAvailable(p) ? "text-muted-foreground" : "text-destructive"}`}>
+                  {isProductAvailable(p) ? "متوفر للمشترين" : "نافد حالياً — لا يظهر كمتاح للمشترين"}
+                </p>
                 {p.expiry_date && isExpiringSoon(p) && <p className="text-sm font-bold text-destructive">⏳ قارب على الانتهاء — خفّض سعره بدل رميه</p>}
                 {p.expiry_date && isProductExpired(p) && <p className="text-sm font-bold text-destructive">منتهٍ — مخفي عن المشترين حتى تحدّثه</p>}
               </div>
@@ -201,6 +222,9 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
               </Button>
               <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => startEdit(p)}>
                 <Pencil />
+              </Button>
+              <Button variant="outline" size="icon" className="size-12" aria-label={p.is_available === false ? "تعليم كمتوفر" : "تعليم كنافد"} title={p.is_available === false ? "المنتج نافد بالمبدّل — اضغط ليعرض كمتوفر" : "اضغط لتعليم المنتج كنافد (الكمية لا تتغير)"} onClick={() => toggleAvailability(p)}>
+                {p.is_available === false ? <PackageX /> : <PackageCheck />}
               </Button>
               <Button variant="outline" size="icon" className="size-12" aria-label={p.visible ? "إخفاء" : "إظهار"} onClick={() => toggle(p)}>
                 {p.visible ? <Eye /> : <EyeOff />}
@@ -361,7 +385,7 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       savedWithoutNewColumns = true;
     }
     setBusy(false);
-    if (res.error) return void toast.error("تعذر الحفظ");
+    if (res.error) return void toast.error("تعذّر الحفظ");
     toast.success(savedWithoutNewColumns ? "تم الحفظ، لكن الحقول الجديدة (الحالة/الانتهاء/السعر القديم) تحتاج تطبيق الترحيل في قاعدة البيانات" : "تم الحفظ");
     onDone();
   }
