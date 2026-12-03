@@ -30,9 +30,12 @@ export type Database = {
       products: {
         Row: {
           category: string
+          condition: string | null
           description: string | null
+          expiry_date: string | null
           id: string
           name: string
+          old_price_syp: number | null
           photo_url: string | null
           price_syp: number
           price_usd: number
@@ -45,9 +48,12 @@ export type Database = {
         ComputedFields: never
         Insert: {
           category?: string
+          condition?: string | null
           description?: string | null
+          expiry_date?: string | null
           id?: string
           name: string
+          old_price_syp?: number | null
           photo_url?: string | null
           price_syp?: number
           price_usd?: number
@@ -59,9 +65,12 @@ export type Database = {
         }
         Update: {
           category?: string
+          condition?: string | null
           description?: string | null
+          expiry_date?: string | null
           id?: string
           name?: string
+          old_price_syp?: number | null
           photo_url?: string | null
           price_syp?: number
           price_usd?: number
@@ -77,6 +86,183 @@ export type Database = {
             columns: ["shop_id"]
             isOneToOne: false
             referencedRelation: "shops"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bookings: {
+        Row: {
+          buyer_id: string | null
+          created_at: string
+          id: string
+          pickup_at: string | null
+          pickup_time: string
+          product_id: string
+          product_name: string
+          qty: number
+          shop_id: string
+          status: string
+          unit: string
+        }
+        ComputedFields: never
+        Insert: {
+          buyer_id?: string | null
+          created_at?: string
+          id?: string
+          pickup_at?: string | null
+          pickup_time: string
+          product_id: string
+          product_name: string
+          qty: number
+          shop_id: string
+          status?: string
+          unit: string
+        }
+        Update: {
+          buyer_id?: string | null
+          created_at?: string
+          id?: string
+          pickup_at?: string | null
+          pickup_time?: string
+          product_id?: string
+          product_name?: string
+          qty?: number
+          shop_id?: string
+          status?: string
+          unit?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bookings_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "shops"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bookings_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      market_reports: {
+        Row: {
+          created_at: string
+          id: string
+          product_id: string | null
+          reason: string
+          reporter_id: string
+          resolved: boolean
+          shop_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          product_id?: string | null
+          reason: string
+          reporter_id: string
+          resolved?: boolean
+          shop_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          product_id?: string | null
+          reason?: string
+          reporter_id?: string
+          resolved?: boolean
+          shop_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "market_reports_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "shops"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      product_events: {
+        Row: {
+          created_at: string
+          id: string
+          kind: string
+          product_id: string
+          shop_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          kind: string
+          product_id: string
+          shop_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: string
+          product_id?: string
+          shop_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "product_events_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "shops"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_events_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      product_waitlist: {
+        Row: {
+          buyer_id: string
+          created_at: string
+          id: string
+          product_id: string
+          shop_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          buyer_id: string
+          created_at?: string
+          id?: string
+          product_id: string
+          shop_id: string
+        }
+        Update: {
+          buyer_id?: string
+          created_at?: string
+          id?: string
+          product_id?: string
+          shop_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "product_waitlist_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "shops"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_waitlist_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
             referencedColumns: ["id"]
           },
         ]
@@ -106,7 +292,10 @@ export type Database = {
       shops: {
         Row: {
           address: string
+          announcement: string | null
           close_time: string
+          closed_message: string | null
+          closed_until: string | null
           created_at: string
           id: string
           is_demo: boolean
@@ -118,11 +307,15 @@ export type Database = {
           owner_name: string
           phone: string
           status: Database["public"]["Enums"]["shop_status"]
+          temp_closed: boolean
         }
         ComputedFields: never
         Insert: {
           address?: string
+          announcement?: string | null
           close_time?: string
+          closed_message?: string | null
+          closed_until?: string | null
           created_at?: string
           id?: string
           is_demo?: boolean
@@ -134,10 +327,14 @@ export type Database = {
           owner_name: string
           phone: string
           status?: Database["public"]["Enums"]["shop_status"]
+          temp_closed?: boolean
         }
         Update: {
           address?: string
+          announcement?: string | null
           close_time?: string
+          closed_message?: string | null
+          closed_until?: string | null
           created_at?: string
           id?: string
           is_demo?: boolean
@@ -149,6 +346,7 @@ export type Database = {
           owner_name?: string
           phone?: string
           status?: Database["public"]["Enums"]["shop_status"]
+          temp_closed?: boolean
         }
         Relationships: []
       }
