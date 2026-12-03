@@ -142,4 +142,18 @@ describe("home empty states", () => {
     expect(text.indexOf("بصل")).toBeGreaterThan(-1);
     expect(text.indexOf("بطاطا")).toBeLessThan(text.indexOf("بصل"));
   });
+
+  it("hides the «وصل حديثاً» heading entirely when the list is empty (v1.5.8 follow-up 3)", async () => {
+    renderHome();
+    await screen.findByText("لا توجد منتجات بعد");
+    expect(screen.queryByText("🆕 وصل حديثاً")).not.toBeInTheDocument();
+  });
+
+  it("shows an Arabic error for the shops section when loading shops fails (v1.5.8 follow-up 4)", async () => {
+    fetchOffersMock.mockResolvedValue([offer]);
+    fetchShopsMock.mockRejectedValue(new Error("network down"));
+    renderHome();
+    await screen.findByText("تعذّر تحميل الدكاكين — تحقق من الاتصال وحاول مجدداً");
+    expect(screen.queryByText("لا توجد دكاكين بعد")).not.toBeInTheDocument();
+  });
 });
