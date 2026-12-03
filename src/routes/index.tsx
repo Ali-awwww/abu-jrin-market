@@ -10,7 +10,7 @@ import { ProductImage } from "@/components/market/ProductImage";
 import { useBuyerLocation } from "@/components/market/useLocation";
 import { useAuth } from "@/lib/auth";
 import {
-  CATEGORIES, cacheAgeLabel, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
+  CATEGORIES, cacheAgeLabel, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, inviteNeighbourLink, isProductAvailable, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
 } from "@/lib/market";
 import { checkFollowedShopNewProducts, checkReopenedShops, isComfortableView, loadFavorites } from "@/lib/local";
 
@@ -33,7 +33,8 @@ export const Route = createFileRoute("/")({
 function cheapestToday(offers: Offer[]) {
   const best = new Map<string, Offer>();
   for (const o of offers) {
-    if (o.stock <= 0) continue;
+    // (79) النافد — بالمبدّل أو بالكمية — لا يظهر «الأرخص اليوم».
+    if (!isProductAvailable(o)) continue;
     const cur = best.get(o.name);
     if (!cur || o.price_syp < cur.price_syp) best.set(o.name, o);
   }
