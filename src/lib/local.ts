@@ -4,7 +4,7 @@
 // والحجوزات المسجلة — انظر market.ts وملفات الصفحات).
 // لا أرقام هواتف ولا بيانات شخصية تُخزَّن هنا أبداً.
 
-import { pickupTimeToMs } from "./market";
+import { MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
 
 const PREFIX = "abu-jrin-";
 
@@ -293,6 +293,25 @@ export const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
 export type LocalBooking = {
   id: string;
   serverId?: string | null;
+  /**
+   * مفتاح عدم تكرار ثابت للحجز (S2): يساوي id المحلي، ويُرسل كعمود
+   * client_key في صف الخادم (قيد UNIQUE). إعادة إدخال الحجز نفسه
+   * بعد فشل أول — بإدخال عادي ومعاملة تعارض 23505 كـ «موجود» —
+   * لا تكتب فوق الصف أبداً ولا تنشئ مكرراً.
+   * حجز قديم من v1.5.9 بلا clientKey (إدخال v1.5.9 لا يحوي
+   * client_key أبداً) يُطابَق إرشادياً بصف خادم بـ client_key NULL
+   * (product_id + pickup_time + مرشح وحيد) — انظر
+   * mergeServerBookingStatuses — لا بمفتاحه، لأن صفاً خادماً قديماً
+   * يحمل client_key = id المحلي لا يمكن أن يوجد.
+   */
+  clientKey?: string | null;
+  /**
+   * الصف موجود على الخادم لكن معرّفه غير معروف محلياً (S2 — حالة
+   * الضيف فقط): إدخال الضيف بلا RETURNING (سياسة القراءة لا تغطي
+   * صفوف الضيوف، فـ .select("id") يُسقط الإدخال كله بخرق RLS) ينجح
+   * دون أن يعيد id؛ يُعلَّم synced فلا تُعاد محاولته كل زيارة.
+   */
+  serverSynced?: boolean;
   productId: string;
   productName: string;
   shopId: string;
@@ -316,13 +335,23 @@ export function saveBooking(b: Omit<LocalBooking, "id" | "createdAt">): LocalBoo
   // كمية ≤0 لا تُحفظ أبداً (D3) — المتصل يتحقق أولاً برسالة عربية.
   if (!Number.isFinite(b.qty) || b.qty <= 0)
     throw new RangeError("كمية الحجز يجب أن تكون أكبر من صفر");
+  // حد أقصى مطلق (N4) — حتى لو تجاوز المتصل فحص الواجهة.
+  if (b.qty > MAX_BOOKING_QTY)
+    throw new RangeError(`كمية الحجز تتجاوز الحد الأقصى ${MAX_BOOKING_QTY}`);
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const item: LocalBooking = {
     ...b,
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    id,
+    clientKey: b.clientKey ?? id,
     createdAt: Date.now(),
   };
   writeJson("bookings", [item, ...loadBookings()]);
   return item;
+}
+
+/** يكتب قائمة حجوزات كاملة في localStorage (لختم serverId بعد مطابقة/إعادة إدخال S2). */
+export function persistBookings(list: LocalBooking[]): void {
+  writeJson("bookings", list);
 }
 
 export function updateBookingStatus(id: string, status: BookingStatus): void {
@@ -338,6 +367,18 @@ export type ServerBookingRow = {
   status: string;
   pickup_time: string | null;
   pickup_at: string | null;
+  /** مفتاح عدم التكرار (S2) — لمطابقة حجز محلي يتيم بصف خادم وُجد دونه. */
+  client_key?: string | null;
+  /**
+   * حقول المطابقة الإرشادية لليتيم القديم (S2 — جولة الإصلاح):
+   * صف v1.5.9 يحمل client_key = NULL حتماً، فيُطابَق بـ product_id
+   * + pickup_time (+ shop_id/qty/buyer_id عند وجودها) مع مرشح وحيد.
+   * تُجلب في استعلام «حجوزاتي»؛ غيابها يعني لا مطابقة إرشادية لذلك الصف.
+   */
+  product_id?: string | null;
+  shop_id?: string | null;
+  buyer_id?: string | null;
+  qty?: number | null;
 };
 
 const VALID_BOOKING_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "picked_up", "no_show"];
@@ -349,21 +390,87 @@ function isBookingStatus(value: string): value is BookingStatus {
 /**
  * B1: يدمج حالات/أوقات حجوزات الخادم في القائمة المحلية للمشتري.
  * نقي: لا يكتب في localStorage ولا يغيّر المدخلات.
- * - المطابقة بـ serverId فقط؛ صف خادم بلا حجز محلي لا ينشئ حجزاً وهمياً،
- *   وحجز بلا serverId (مشترٍ ضيف) يبقى محلياً كما هو.
+ * - المطابقة بـ serverId فقط؛ صف خادم بلا حجز محلي لا ينشئ حجزاً وهمياً.
+ * - حجز بلا serverId (يتيم S2) يُطابَق بصف خادم يحمل مفتاح عدم
+ *   تكراره client_key فيُختم بـ serverId؛ حجز ضيف بلا صف خادم
+ *   يبقى محلياً كما هو.
+ * - حجز قديم بلا clientKey (من v1.5.9 — إدخاله لا يحوي client_key
+ *   أبداً، فصفه على الخادم يحمل client_key = NULL حتماً): يُطابَق
+ *   إرشادياً بصف خادم بـ client_key فارغ يحمل product_id نفسه
+ *   وpickup_time نفسه (+ shop_id/qty/buyer_id عند وجودها في الصف
+ *   وعند تمرير buyerId) — **فقط عند وجود مرشح وحيد**؛ مرشحان أو
+ *   أكثر (حجزان متطابقان مثلاً) فلا مطابقة، فيُعاد إدخال اليتيم
+ *   كصف جديد (احتياط آمن بدل ختم خاطئ). صف بـ client_key غير
+ *   فارغ لا يكون مرشحاً إرشادياً أبداً. حجز له clientKey (من
+ *   v1.5.10 فصاعداً) لا يُطابَق إرشادياً أبداً: إدخاله يرسل
+ *   client_key دائماً، فصف بـ client_key NULL لا يمكن أن يكون صفه.
  * - الحالة تُستبدل فقط إن كانت إحدى القيم الأربع الصالحة؛ قيمة مجهولة
  *   تُتجاهل (فلا تُخزَّن حالة زائفة أبداً — L13 لهذا المسار).
+ * - صف خادم يُطابَق إرشادياً بيتيم قديم واحد في التمريرة الواحدة
+ *   فقط (S2-E): متى خُتم صف بيتيم، يُستهلَك فلا يطابق يتيماً آخر
+ *   في التمريرة نفسها — يتيمان متطابقان + صف واحد → الأول يُختم
+ *   والثاني يبقى يتيماً فتعيد محاولته إدخاله كصف جديد، بدل أن
+ *   يُختم الاثنان بنفس serverId فيضيع الثاني عن المالك بصمت.
+ * - الحارس نفسه عبر الزيارات (S2-E2): claimed تموت مع التمريرة،
+ *   لكن الصفحة تعيد دمج القائمة المحفوظة في كل زيارة وعرض؛ فإذا
+ *   فشل إدخال إعادة المحاولة في الزيارة الأولى، كانت الزيارة
+ *   الثانية تختم اليتيم الباقي بنفس serverId بشكل دائم. لذا
+ *   يُستبعد من المرشحين الإرشاديين أي صف يحمله حجز آخر في
+ *   القائمة أصلاً (serverId محفوظ) — حارس مشتق من الحالة
+ *   المحفوظة نفسها فيبقى صالحاً عبر الزيارات والعروض، ويصلح
+ *   displayList أيضاً. المطابقة الدقيقة بـ serverId/client_key
+ *   لا تتأثر: مفتاحا عميل مميزان لا يتشاركان صفاً أبداً.
  * - وقت الاستلام يُستبدل من الخادم عند وجوده (pickup_at بصيغة ISO
  *   تُحوَّل إلى طابع مللي ثانية)؛ وإن لم يكن عند الخادم وقت، تبقى
  *   التسمية/الطابع المحليان.
  */
-export function mergeServerBookingStatuses(list: LocalBooking[], rows: ServerBookingRow[]): LocalBooking[] {
+export function mergeServerBookingStatuses(
+  list: LocalBooking[],
+  rows: ServerBookingRow[],
+  buyerId?: string | null,
+): LocalBooking[] {
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const byClientKey = new Map(rows.filter((r) => r.client_key).map((r) => [r.client_key as string, r]));
+  // المرشحون الإرشاديون لليتامى القدامى: صفوف بـ client_key فارغ فقط.
+  const nullKeyRows = rows.filter((r) => !r.client_key);
+  // صفوف استُهلكت بمطابقة إرشادية في هذه التمريرة (S2-E): صف خادم
+  // يُختم به يتيم واحد فقط، فلا يُطابَق به يتيم ثانٍ في التمريرة نفسها.
+  const claimed = new Set<string>();
+  // معرّفات خادم تحملها حجوزات في القائمة المحفوظة أصلاً (S2-E2):
+  // صف يحمله حجز آخر لا يجوز أن يكون مرشحاً إرشادياً ليتيم — هذا
+  // الحارس مشتق من القائمة نفسها فيعبر الزيارات، بخلاف claimed
+  // المؤقتة التي تموت مع التمريرة. اليتيم الحالي بلا serverId
+  // حتماً في هذا الفرع، فالمجموعة لا تحوي إلا حجوزات أخرى.
+  const alreadyStamped = new Set(list.filter((b) => b.serverId).map((b) => b.serverId as string));
   return list.map((b) => {
-    if (!b.serverId) return b;
-    const row = byId.get(b.serverId);
+    // حجز بلا serverId (يتيم S2) يُطابَق بصف خادم يحمل مفتاحه —
+    // يحدث إن نجح الإدخال على الخادم وضاع الرد قبل ختم serverId.
+    let row = b.serverId ? byId.get(b.serverId) : byClientKey.get(b.clientKey ?? b.id);
+    if (!row && !b.serverId && !b.clientKey) {
+      // يتيم قديم (بلا clientKey): مطابقة إرشادية بمرشح وحيد فقط.
+      const candidates = nullKeyRows.filter(
+        (r) =>
+          !claimed.has(r.id) &&
+          !alreadyStamped.has(r.id) &&
+          !!r.product_id &&
+          r.product_id === b.productId &&
+          !!r.pickup_time &&
+          r.pickup_time === b.pickupTime &&
+          (r.shop_id == null || r.shop_id === b.shopId) &&
+          (r.qty == null || r.qty === b.qty) &&
+          (buyerId == null || r.buyer_id == null || r.buyer_id === buyerId),
+      );
+      if (candidates.length === 1) {
+        const match = candidates[0];
+        if (match) {
+          row = match;
+          claimed.add(match.id);
+        }
+      }
+    }
     if (!row) return b;
     const next = { ...b };
+    if (!b.serverId) next.serverId = row.id;
     if (isBookingStatus(row.status)) next.status = row.status;
     if (row.pickup_time) next.pickupTime = row.pickup_time;
     if (row.pickup_at) {
@@ -372,6 +479,178 @@ export function mergeServerBookingStatuses(list: LocalBooking[], rows: ServerBoo
     }
     return next;
   });
+}
+
+/* ---------- S2: حجز محلي يتيم بلا serverId — إعادة إدخال بلا تكرار ---------- */
+
+/** حجوزات محلية بلا serverId ولم يُعلم نجاح إدخالها — فشل إدخالها على الخادم أول مرة. */
+export function orphanBookings(list: LocalBooking[]): LocalBooking[] {
+  return list.filter((b) => !b.serverId && !b.serverSynced);
+}
+
+/** صف الإدخال على الخادم لحجز محلي، بمفتاح عدم التكرار (S2). */
+export type ServerBookingInsert = {
+  product_id: string;
+  shop_id: string;
+  buyer_id: string | null;
+  product_name: string;
+  qty: number;
+  unit: string;
+  pickup_time: string;
+  pickup_at: string | null;
+  status: BookingStatus;
+  client_key: string;
+};
+
+export function serverBookingInsertRow(b: LocalBooking, buyerId: string | null): ServerBookingInsert {
+  return {
+    product_id: b.productId,
+    shop_id: b.shopId,
+    buyer_id: buyerId,
+    product_name: b.productName,
+    qty: b.qty,
+    unit: b.unit,
+    pickup_time: b.pickupTime,
+    pickup_at: typeof b.pickupAt === "number" ? new Date(b.pickupAt).toISOString() : null,
+    status: b.status,
+    client_key: b.clientKey ?? b.id,
+  };
+}
+
+/**
+ * نتيجة إعادة إدخال حجز يتيم واحد (S2):
+ * - `{ serverId }`: أُدخل/وُجد الصف وعاد معرّفه (مشترٍ مسجَّل — RETURNING يعمل).
+ * - `{ synced: true }`: أُدخل الصف لكن معرّفه غير معروف (ضيف — الإدخال
+ *   بلا RETURNING لأن سياسة القراءة لا تغطي صفوف الضيوف، فـ .select("id")
+ *   يُسقط الإدخال كله بخرق RLS؛ انظر product.$productId.tsx).
+ * - `{ alreadyExists: true, serverId? }`: الصف موجود أصلاً (تعارض
+ *   UNIQUE على client_key — رمز 23505 في الإدخال العادي): لم يُكتب
+ *   فوقه شيء أبداً، ومعرّفه معروف عندها يُختم به، وإلا (ضيف بلا
+ *   قراءة) يُعلَّم synced. هذه هي النتيجة التي تمنع الخلل 2: إعادة
+ *   المحاولة لا تغيّر status ولا أي حقل لصف موجود.
+ * - `null`: فشل الإدخال — يبقى الحجز يتيماً للمحاولة التالية.
+ */
+export type OrphanInsertResult =
+  | { serverId: string }
+  | { synced: true }
+  | { alreadyExists: true; serverId?: string }
+  | null;
+
+/**
+ * يعيد إدخال الحجوزات اليتيمة على الخادم (S2)، حجزاً حجزاً، ويختم
+ * الناجح منها بـ serverId (أو بـ serverSynced للضيف). نقي بالنسبة
+ * للقائمة (يعيد قائمة جديدة).
+ * - `insert` حقنٌ من المتصل: تستدعي الخادم بـ **إدخال عادي**
+ *   (لا upsert — الـ upsert بلا ignoreDuplicates يكتب status
+ *   المحلي «pending» فوق صف موجود، فيُرجع تأكيد المالك إلى
+ *   «بانتظار التأكيد» بصمت، والضيف بلا أي حماية)؛ تعارض UNIQUE
+ *   على client_key ترجعه `{ alreadyExists: true }` (مع serverId
+ *   إن عرفه المتصل بجلب الصف) لا خطأً ولا كتابةً فوق الصف.
+ *   فشل حجز لا يوقف الباقين، والفاشل يبقى يتيماً للمحاولة التالية.
+ * - لا تكرار أبداً ولا كتابة فوق صف موجود: إدخال سبق ونجح على
+ *   الخادم (وضاع رده) يُعامل كـ «موجود» فتُختم النسخة المحلية
+ *   بمعرّفه لا بصف جديد، وتبقى حالة الصف كما هي.
+ * يُستدعى عند فتح «حجوزاتي» (وعندها أيضاً تطابق المطابقة بالـ client_key
+ * — والإرشادية لليتيم القديم — أي صف وُجد قبلها). الضيف (buyerId null)
+ * يُعاد إدخاله كما أُدخل أول مرة — يراه المالك في «دكاني» وإن لم يره
+ * الضيف في «حجوزاتي».
+ */
+export async function retryOrphanBookings(
+  list: LocalBooking[],
+  buyerId: string | null,
+  insert: (row: ServerBookingInsert) => Promise<OrphanInsertResult>,
+): Promise<{ list: LocalBooking[]; retried: number; succeeded: number }> {
+  const orphans = orphanBookings(list);
+  if (!orphans.length) return { list, retried: 0, succeeded: 0 };
+  const stamped = new Map<string, string>();
+  const synced = new Set<string>();
+  let succeeded = 0;
+  for (const b of orphans) {
+    try {
+      const res = await insert(serverBookingInsertRow(b, buyerId));
+      if (res && "serverId" in res) {
+        stamped.set(b.id, res.serverId);
+        succeeded++;
+      } else if (res && "synced" in res) {
+        synced.add(b.id);
+        succeeded++;
+      } else if (res && "alreadyExists" in res) {
+        // الصف موجود ولم يُمسّ: اختم بمعرّفه إن عُرف، وإلا علّم synced.
+        if (res.serverId) stamped.set(b.id, res.serverId);
+        else synced.add(b.id);
+        succeeded++;
+      }
+    } catch {
+      // فشل هذا الحجز: يبقى يتيماً للمحاولة التالية.
+    }
+  }
+  if (!stamped.size && !synced.size) return { list, retried: orphans.length, succeeded: 0 };
+  return {
+    list: list.map((b) => {
+      const id = stamped.get(b.id);
+      if (id) return { ...b, serverId: id };
+      if (synced.has(b.id)) return { ...b, serverSynced: true };
+      return b;
+    }),
+    retried: orphans.length,
+    succeeded,
+  };
+}
+
+/* ---------- O1: تحديث متفائل لذاكرة استعلام «حجوزاتي» ---------- */
+
+/**
+ * يطبّق حالة جديدة على صف خادم في ذاكرة الاستعلام (O1) — نقي،
+ * يُستخدم داخل qc.setQueryData فتظهر الحالة فوراً بدل انتظار إعادة
+ * الجلب، ويُستعاد السابق عند فشل الخادم. لا يغيّر صفوفاً أخرى.
+ */
+export function applyOptimisticStatus(
+  rows: ServerBookingRow[],
+  serverId: string,
+  status: BookingStatus,
+): ServerBookingRow[] {
+  return rows.map((r) => (r.id === serverId ? { ...r, status } : r));
+}
+
+/** كالسابق لإعادة الجدولة: حالة «بانتظار التأكيد» + الموعد الجديد. */
+export function applyOptimisticReschedule(
+  rows: ServerBookingRow[],
+  serverId: string,
+  pickupTime: string,
+  pickupAtIso: string | null,
+): ServerBookingRow[] {
+  return rows.map((r) =>
+    r.id === serverId ? { ...r, status: "pending", pickup_time: pickupTime, pickup_at: pickupAtIso } : r,
+  );
+}
+
+/* ---------- O1 (جولة الإصلاح): الكتابة المحلية المتفائلة لقطةً واستعادة ---------- */
+
+/**
+ * يطبّق حالة جديدة على حجز محلي في قائمة (O1) — نقي، نظير
+ * applyOptimisticStatus لذاكرة الاستعلام. صفحة «حجوزاتي» تأخذ
+ * لقطة للقائمة قبل الكتابة المتفائلة (loadBookings) وتستعيدها
+ * بـ persistBookings عند فشل الخادم، فلا تبقى حالة محلية كاذبة
+ * بعد إعادة تحميل بلا اتصال.
+ */
+export function applyLocalStatus(
+  list: LocalBooking[],
+  id: string,
+  status: BookingStatus,
+): LocalBooking[] {
+  return list.map((b) => (b.id === id ? { ...b, status } : b));
+}
+
+/** كالسابق لإعادة الجدولة محلياً: حالة «بانتظار التأكيد» + الموعد الجديد. */
+export function applyLocalReschedule(
+  list: LocalBooking[],
+  id: string,
+  pickupTime: string,
+  pickupAt: number | null,
+): LocalBooking[] {
+  return list.map((b) =>
+    b.id === id ? { ...b, pickupTime, pickupAt, status: "pending" as BookingStatus } : b,
+  );
 }
 
 /**
