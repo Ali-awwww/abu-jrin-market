@@ -1,17 +1,28 @@
 import { Phone, MessageCircle, MapPin, Navigation } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Link } from "@tanstack/react-router";
 import { OpenBadge } from "./OpenBadge";
 import { DemoBadge } from "./DemoBadge";
+import { ProductImage } from "./ProductImage";
 import {
-  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, whatsappLink, type Offer,
+  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, isExpiringSoon, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
 } from "@/lib/market";
+import { isFavoriteProduct, toggleFavoriteProduct } from "@/lib/local";
 
 export function OfferCard({
   offer, cheapest, nearest, distance,
 }: { offer: Offer & { photoSrc?: string | null }; cheapest?: boolean; nearest?: boolean; distance: number | null }) {
   const s = offer.shop;
   const out = offer.stock <= 0;
+  // الدكان المغلق مؤقتاً (101): تتوقف أزرار الحجز والتواصل عنه مؤقتاً.
+  const tempClosed = isShopTemporarilyClosed(s);
+  const [fav, setFav] = useState(() => isFavoriteProduct(offer.id));
+  const toggleFav = () => {
+    const on = toggleFavoriteProduct(offer.id);
+    setFav(on);
+    if (on) void recordProductEvent(offer.id, s.id, "save");
+  };
   return (
     <article
       className={`rounded-2xl border-2 bg-card p-4 shadow-soft ${cheapest ? "border-accent" : nearest ? "border-primary" : "border-border"}`}
@@ -19,17 +30,29 @@ export function OfferCard({
       <div className="mb-2 flex flex-wrap gap-2">
         {cheapest && <span className="rounded-full bg-accent px-3 py-1 text-sm font-bold text-accent-foreground">💰 الأرخص</span>}
         {nearest && <span className="rounded-full bg-primary px-3 py-1 text-sm font-bold text-primary-foreground">📍 الأقرب</span>}
+        {offer.condition === "used" && <span className="rounded-full bg-secondary px-3 py-1 text-sm font-bold">مستعمل</span>}
+        {isExpiringSoon(offer) && <span className="rounded-full bg-accent px-3 py-1 text-sm font-bold text-accent-foreground">⏳ قارب على الانتهاء</span>}
+        <button
+          type="button"
+          onClick={toggleFav}
+          aria-label={fav ? "أزل من المفضلة" : "احفظ في المفضلة"}
+          aria-pressed={fav}
+          className="ms-auto rounded-full border border-border bg-card px-3 py-1 text-lg font-bold"
+        >
+          {fav ? "❤️ محفوظ" : "🤍 احفظه"}
+        </button>
       </div>
       <div className="flex gap-3">
-        {offer.photoSrc ? (
-          <img src={offer.photoSrc} alt={offer.name} className="size-24 shrink-0 rounded-xl object-cover" />
-        ) : (
-          <div className="flex size-24 shrink-0 items-center justify-center rounded-xl bg-secondary text-4xl">🧺</div>
-        )}
+        <ProductImage src={offer.photoSrc} alt={offer.name} className="size-24 shrink-0 rounded-xl object-cover" />
         <div className="min-w-0 flex-1">
           <h3 className="text-xl font-bold"><Link to="/product/$productId" params={{ productId: offer.id }} className="underline-offset-4 hover:underline">{offer.name}</Link></h3>
           {offer.description ? <p className="text-base text-muted-foreground">{offer.description}</p> : null}
-          <p className="text-2xl font-extrabold text-primary">{formatSyp(offer.price_syp)}</p>
+          <p className="text-2xl font-extrabold text-primary">
+            {offer.old_price_syp != null && offer.old_price_syp > offer.price_syp && (
+              <span className="me-2 text-lg font-normal text-muted-foreground line-through">{formatSyp(offer.old_price_syp)}</span>
+            )}
+            {formatSyp(offer.price_syp)}
+          </p>
           <p className="text-lg font-semibold text-muted-foreground">{formatUsd(offer.price_usd)} <span className="text-base">/ {offer.unit}</span></p>
           <p className={`text-base font-medium ${out ? "text-destructive" : ""}`}>
             {out ? "نفدت الكمية" : `متوفر: ${offer.stock} ${offer.unit}`}
@@ -44,16 +67,20 @@ export function OfferCard({
         <p className="text-base text-muted-foreground" dir="ltr" style={{ textAlign: "right" }}>📞 {s.phone}</p>
         <OpenBadge shop={s} />
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Button asChild size="xl">
-          <a href={`tel:+${intlPhone(s.phone)}`}><Phone /> اتصل بالدكان</a>
-        </Button>
-        <Button asChild size="xl" variant="whatsapp">
-          <a href={whatsappLink(s.phone, offer.name, offer.unit)} target="_blank" rel="noopener">
-            <MessageCircle /> احجز عبر واتساب
-          </a>
-        </Button>
-      </div>
+      {tempClosed ? (
+        <p className="mt-3 rounded-xl bg-muted p-3 text-center text-base font-bold">الدكان مغلق مؤقتاً — الحجز والتواصل متوقفان حتى يعود</p>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button asChild size="xl">
+            <a href={`tel:+${intlPhone(s.phone)}`} onClick={() => void recordProductEvent(offer.id, s.id, "contact")}><Phone /> اتصل بالدكان</a>
+          </Button>
+          <Button asChild size="xl" variant="whatsapp">
+            <a href={whatsappLink(s.phone, offer.name, offer.unit)} target="_blank" rel="noopener" onClick={() => void recordProductEvent(offer.id, s.id, "contact")}>
+              <MessageCircle /> احجز عبر واتساب
+            </a>
+          </Button>
+        </div>
+      )}
       <a href={directionsLink(s)} target="_blank" rel="noopener" className="mt-2 flex items-center justify-center gap-1 text-base font-medium text-primary">
         <Navigation className="size-4" /> الاتجاهات إلى الدكان
       </a>
