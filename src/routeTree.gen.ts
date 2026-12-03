@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as BookingsRouteImport } from './routes/bookings'
+import { Route as FavoritesRouteImport } from './routes/favorites'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as MyShopRouteImport } from './routes/my-shop'
 import { Route as SearchRouteImport } from './routes/search'
@@ -31,6 +33,16 @@ const AccountRoute = AccountRouteImport.update({
 const AdminRoute = AdminRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookingsRoute = BookingsRouteImport.update({
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FavoritesRoute = FavoritesRouteImport.update({
+  id: '/favorites',
+  path: '/favorites',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MapRoute = MapRouteImport.update({
@@ -63,6 +75,8 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/admin': typeof AdminRoute
+  '/bookings': typeof BookingsRoute
+  '/favorites': typeof FavoritesRoute
   '/map': typeof MapRoute
   '/my-shop': typeof MyShopRoute
   '/search': typeof SearchRoute
@@ -73,6 +87,8 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/admin': typeof AdminRoute
+  '/bookings': typeof BookingsRoute
+  '/favorites': typeof FavoritesRoute
   '/map': typeof MapRoute
   '/my-shop': typeof MyShopRoute
   '/search': typeof SearchRoute
@@ -84,6 +100,8 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/admin': typeof AdminRoute
+  '/bookings': typeof BookingsRoute
+  '/favorites': typeof FavoritesRoute
   '/map': typeof MapRoute
   '/my-shop': typeof MyShopRoute
   '/search': typeof SearchRoute
@@ -96,6 +114,8 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/admin'
+    | '/bookings'
+    | '/favorites'
     | '/map'
     | '/my-shop'
     | '/search'
@@ -106,6 +126,8 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/admin'
+    | '/bookings'
+    | '/favorites'
     | '/map'
     | '/my-shop'
     | '/search'
@@ -116,6 +138,8 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/admin'
+    | '/bookings'
+    | '/favorites'
     | '/map'
     | '/my-shop'
     | '/search'
@@ -127,6 +151,8 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
   AdminRoute: typeof AdminRoute
+  BookingsRoute: typeof BookingsRoute
+  FavoritesRoute: typeof FavoritesRoute
   MapRoute: typeof MapRoute
   MyShopRoute: typeof MyShopRoute
   SearchRoute: typeof SearchRoute
@@ -155,6 +181,20 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bookings': {
+      id: '/bookings'
+      path: '/bookings'
+      fullPath: '/bookings'
+      preLoaderRoute: typeof BookingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/favorites': {
+      id: '/favorites'
+      path: '/favorites'
+      fullPath: '/favorites'
+      preLoaderRoute: typeof FavoritesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/map': {
@@ -199,6 +239,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
   AdminRoute: AdminRoute,
+  BookingsRoute: BookingsRoute,
+  FavoritesRoute: FavoritesRoute,
   MapRoute: MapRoute,
   MyShopRoute: MyShopRoute,
   SearchRoute: SearchRoute,
