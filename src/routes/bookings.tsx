@@ -121,6 +121,52 @@ function BookingsPage() {
         setList(next);
         void qc.invalidateQueries({ queryKey: ["my-bookings"] });
       }
+      // (C v1.5.11 — البند 116): تغييرات محلية معلَّقة على حجوزات
+      // خُتمت بمعرّف خادم (موعد أُعيدت جدولته / حالة عُلّمت بلا
+      // serverId فلم تصل الخادم): تُدفع قيمها المحلية إلى صف
+      // الخادم الآن بعد أن صار معرّفه معروفاً، وإلا بقي المالك
+      // على القيم القديمة بينما يرى المشتري الجديدة. أفضل جهد:
+      // فشل الدفع لا يرمي ولا يمنع شيئاً — العلامتان تبقيان في
+      // المخزن فيُعاد الدفع في الزيارة التالية، والدمج يحفظ القيم
+      // المحلية في العرض حتى ذلك الحين. ختمٌ بإعادة إدخال لا
+      // يحتاج دفعاً (صفه أُنشئ بالقيم الجديدة أصلاً — فلا يظهر
+      // في صفوف الجلب السابقة)، والضيف بلا صفوف خادم أصلاً.
+      if (rows) {
+        for (const b of next) {
+          if (!b.serverId) continue;
+          const row = rows.find((r) => r.id === b.serverId);
+          if (!row) continue;
+          const timePending =
+            b.originalPickupTime != null &&
+            row.pickup_time === b.originalPickupTime &&
+            b.pickupTime !== row.pickup_time;
+          if (!timePending && !b.statusUnsynced) continue;
+          const serverId = b.serverId;
+          const bookingId = b.id;
+          const patch: { pickup_time?: string; pickup_at?: string | null; status: BookingStatus } = {
+            status: b.status,
+          };
+          if (timePending) {
+            patch.pickup_time = b.pickupTime;
+            patch.pickup_at =
+              typeof b.pickupAt === "number" ? new Date(b.pickupAt).toISOString() : null;
+          }
+          void (async () => {
+            const { error } = await supabase.from("bookings").update(patch).eq("id", serverId);
+            if (error) return; // يبقى معلَّقاً للزيارة التالية.
+            const cleared = loadBookings().map((x) => {
+              if (x.id !== bookingId) return x;
+              const y = { ...x };
+              delete y.originalPickupTime;
+              delete y.statusUnsynced;
+              return y;
+            });
+            persistBookings(cleared);
+            setList(cleared);
+            void qc.invalidateQueries({ queryKey: ["my-bookings"] });
+          })();
+        }
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverBookings.data, user?.id]);
