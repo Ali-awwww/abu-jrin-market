@@ -1,0 +1,30 @@
+// صورة منتج تحترم وضع توفير البيانات (105): عند تفعيله لا تُحمَّل الصورة
+// تلقائياً — يظهر نص وأسعار فقط مع زر «اضغط لعرض الصورة» يحمّلها عند
+// الطلب. الصورة ليست الثقة وحدها، لكنها لا تُخفى نهائياً.
+import { useState } from "react";
+import { isDataSaver } from "@/lib/local";
+
+export function ProductImage({
+  src, alt, className,
+}: { src?: string | null | undefined; className?: string; alt: string }) {
+  const [showAnyway, setShowAnyway] = useState(false);
+  const dataSaver = isDataSaver() && !showAnyway;
+  if (!src) {
+    return (
+      <div className={`flex items-center justify-center bg-secondary text-4xl ${className ?? ""}`}>🧺</div>
+    );
+  }
+  if (dataSaver) {
+    return (
+      <button
+        type="button"
+        onClick={() => setShowAnyway(true)}
+        className={`flex flex-col items-center justify-center gap-1 border border-dashed border-input bg-secondary text-center text-sm font-bold text-muted-foreground ${className ?? ""}`}
+      >
+        <span className="text-2xl">🖼️</span>
+        اضغط لعرض الصورة
+      </button>
+    );
+  }
+  return <img src={src} alt={alt} className={className} loading="lazy" />;
+}
