@@ -50,9 +50,10 @@ describe("fetchOffers search", () => {
       "name.ilike.%100\\%\\_خصم%,description.ilike.%100\\%\\_خصم%,shop.name.ilike.%100\\%\\_خصم%",
     );
   });
+
   it("replaces ASCII comma in the query with a space so the OR filter does not misparse", async () => {
-    await fetchOffers({ q: "بطاطا, بصل"});
-    const calls = (chain.or as unknown as { mock: { calls: unknown[][]}}).mock.calls;
+    await fetchOffers({ q: "بطاطا, بصل" });
+    const calls = (chain.or as unknown as { mock: { calls: unknown[][] } }).mock.calls;
     expect(calls).toHaveLength(1);
     const filter = calls[0]?.[0] as string;
     // الفاصلة فاصل بين مرشّحات or في PostgREST؛ لا يجوز أن تبقى فاصلة ASCII حرفية داخل قيمة مرشّح.
@@ -66,29 +67,29 @@ describe("fetchOffers search", () => {
   });
 
   it("replaces open and close parens in the query with a space", async () => {
-    await fetchOffers({ q: "بطاطا (طازجة)"});
+    await fetchOffers({ q: "بطاطا (طازجة)" });
     expect(chain.or).toHaveBeenCalledWith(
-      "name.ilike.%بطاطا طازجة %,description.ilike.%بطاطا طازجة %,shop.name.ilike.%بطاطا طازجة %",
-      );
+      "name.ilike.%بطاطا  طازجة %,description.ilike.%بطاطا  طازجة %,shop.name.ilike.%بطاطا  طازجة %",
+    );
   });
 
   it("leaves the Arabic comma ، untouched — it is not a PostgREST separator", async () => {
-    await fetchOffers({ q: "بطاطا، بصل"});
+    await fetchOffers({ q: "بطاطا، بصل" });
     expect(chain.or).toHaveBeenCalledWith(
       "name.ilike.%بطاطا، بصل%,description.ilike.%بطاطا، بصل%,shop.name.ilike.%بطاطا، بصل%",
-      );
+    );
   });
 
   it("still escapes % and _ when the query also contains a comma", async () => {
-    await fetchOffers({ q: "100%, خصم_خاص"});
+    await fetchOffers({ q: "100%, خصم_خاص" });
     expect(chain.or).toHaveBeenCalledWith(
-      "name.ilike.%100\\% خصم\\_خاص%,description.ilike.%100\\% خصم\\_خاص%,shop.name.ilike.%100\\% خصم\\_خاص%",
-      );
+      "name.ilike.%100\\%  خصم\\_خاص%,description.ilike.%100\\%  خصم\\_خاص%,shop.name.ilike.%100\\%  خصم\\_خاص%",
+    );
   });
 
   it("no search filter without a query, and whitespace-only counts as no query", async () => {
     await fetchOffers({});
-    expect(chain.or).not.toHaveBeenCalled();        
+    expect(chain.or).not.toHaveBeenCalled();
     expect(chain.ilike).not.toHaveBeenCalled();
     await fetchOffers({ q: "   " });
     expect(chain.or).not.toHaveBeenCalled();
