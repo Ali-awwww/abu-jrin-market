@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arabicPlural, availablePickupOptions, bookingLink, bookingQtyError, cacheAgeLabel, CATEGORIES, canRenewProduct, categoryByName, categoryDescription, cheapestId, CLOSED_MESSAGE_MAX_LENGTH, escapeHtml, escapeLike, intlPhone, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, isValidAnnouncement, isValidClosedMessage, isValidExpiryDate, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, loadOffersCache, markProductRenewed, MAX_BOOKING_QTY, parseStrictDateYYYYMMDD, pickupTimeToMs, rebookError, renewServerBlockedUntil, renewWaitLabel, sameNameOffers, saveOffersCache, searchOrFilter, shouldShowPhotoReminder, snoozePhotoReminder, sortOffers, tempClosedLabel, whatsappLink, type Offer } from "@/lib/market";
+import { arabicPlural, availablePickupOptions, bookingLink, bookingQtyError, cacheAgeLabel, CATEGORIES, canRenewProduct, categoryByName, categoryDescription, cheapestId, CLOSED_MESSAGE_MAX_LENGTH, escapeHtml, escapeLike, intlPhone, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, isValidAnnouncement, isValidClosedMessage, isValidExpiryDate, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, loadOffersCache, markProductRenewed, MAX_BOOKING_QTY, parseStrictDateYYYYMMDD, pickupTimeToMs, rebookError, renewServerBlockedUntil, renewWaitLabel, sameNameOffers, saveOffersCache, searchOrFilter, shouldShowPhotoReminder, snoozePhotoReminder, sortOffers, tempClosedLabel, whatsappLink, type Offer } from "@/lib/market";
 
 const shop = { id: "s", owner_id: null, name: "x", owner_name: "x", phone: "963944000001", address: "", lat: null, lng: null, open_time: "08:00", close_time: "20:00", status: "approved" as const };
 
@@ -441,7 +441,7 @@ describe("v1.5.10 follow-ups (N1/N4/N5/N8–N10)", () => {
     expect(isValidAnnouncement("رابطنا wa . me/963999")).toBe(false);
     expect(isValidAnnouncement("قناتنا t . me/abu_jrin")).toBe(false);
     expect(isValidAnnouncement("زوروا example . com/shop")).toBe(false);
-    expect(isValidAnnouncement("تابعني wa.\u200bme/963999")).toBe(false); // محرف صفري
+    expect(isValidAnnouncement("تابعني wa.\\u200bme/963999")).toBe(false); // محرف صفري
     expect(isValidAnnouncement("تابعني WA. ME/963999")).toBe(false);
     // نص عربي بريء — حتى بنقطة أو أرقام عشرية — ما زال مقبولاً.
     expect(isValidAnnouncement("خصم 50%. اليوم فقط")).toBe(true);
@@ -462,5 +462,29 @@ describe("v1.5.10 follow-ups (N1/N4/N5/N8–N10)", () => {
     expect(rebookError({ stock: 0, expiry_date: "2020-01-01" }, openShop, 2)).toContain("منتهي");
     // غير منتهٍ يبقى كما قبل.
     expect(rebookError({ stock: 5, expiry_date: "2999-01-01" }, openShop, 2)).toBeNull();
+  });
+});
+
+describe("v1.5.11 (79): product availability toggle", () => {
+  it("isProductAvailable needs the flag open AND stock above zero", () => {
+    expect(isProductAvailable({ stock: 5 })).toBe(true); // قبل التهجير: undefined = متوفر.
+    expect(isProductAvailable({ stock: 5, is_available: true })).toBe(true);
+    expect(isProductAvailable({ stock: 5, is_available: false })).toBe(false);
+    expect(isProductAvailable({ stock: 0 })).toBe(false);
+    expect(isProductAvailable({ stock: 0, is_available: true })).toBe(false);
+    expect(isProductAvailable({ stock: 5, is_available: null })).toBe(true);
+  });
+
+  it("cheapest skips products flagged unavailable even with stock", () => {
+    const flagged = { ...offer("a", 7000), is_available: false };
+    expect(cheapestId([flagged, offer("b", 8000), offer("c", 7500)])).toBe("c");
+    expect(cheapestId([flagged, offer("b", 8000, 0)])).toBeUndefined();
+  });
+
+  it("rebook is blocked for a flagged-unavailable product, before WhatsApp", () => {
+    const openShop = { temp_closed: false, closed_until: null, closed_message: null };
+    expect(rebookError({ stock: 5, is_available: false }, openShop, 2)).toContain("نافد");
+    expect(rebookError({ stock: 5, is_available: true }, openShop, 2)).toBeNull();
+    expect(rebookError({ stock: 5 }, openShop, 2)).toBeNull();
   });
 });
