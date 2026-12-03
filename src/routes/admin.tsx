@@ -33,6 +33,21 @@ function Admin() {
       return data as Shop[];
     },
   });
+  // البلاغات (91): تصل إلى لوحة الإدارة الخاصة فقط؛ بلا إخفاء تلقائي
+  // للمنتج/الدكان — الإجراء بيد الإدارة بعد المراجعة.
+  const reports = useQuery({
+    queryKey: ["market-reports"],
+    enabled: isAdmin,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("market_reports")
+        .select("id, product_id, shop_id, reason, resolved, created_at")
+        .eq("resolved", false)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as { id: string; product_id: string | null; shop_id: string; reason: string; resolved: boolean; created_at: string }[];
+    },
+  });
   if (loading) return null;
   if (!user || !isAdmin)
     return (
@@ -70,6 +85,36 @@ function Admin() {
           <Button size="xl" variant="destructive"  className="mt-2 w-full" onClick={() => reject(s.id)}>رفض</Button>
         </div>
       ))}
+      <section className="space-y-2">
+        <h2 className="text-2xl font-extrabold">⚠️ بلاغات أهل القرية</h2>
+        <p className="text-base text-muted-foreground">بلاغ واحد يصل فعلاً يكفي — راجعه واتخذ إجراءً؛ لا إخفاء تلقائي لأي منتج أو دكان.</p>
+        {reports.isError && <p className="text-destructive">تعذّر تحميل البلاغات</p>}
+        {reports.data?.length === 0 && <p className="text-xl text-muted-foreground">لا بلاغات معلّقة.</p>}
+        {reports.data?.map((r) => (
+          <div key={r.id} className="space-y-1 rounded-2xl border border-border bg-card p-4 text-lg shadow-soft">
+            <p className="text-xl font-bold">{r.reason}</p>
+            <p className="text-base text-muted-foreground">{r.product_id ? "على منتج" : "على دكان"} · {r.created_at.slice(0, 10)}</p>
+            {r.product_id ? (
+              <Link to="/product/$productId" params={{ productId: r.product_id }} className="font-bold text-primary">عرض المنتج</Link>
+            ) : (
+              <Link to="/shop/$shopId" params={{ shopId: r.shop_id }} className="font-bold text-primary">عرض الدكان</Link>
+            )}
+            <Button
+              size="xl"
+              variant="outline"
+              className="mt-2 w-full"
+              onClick={async () => {
+                const { error } = await supabase.from("market_reports").update({ resolved: true }).eq("id", r.id);
+                if (error) return void toast.error("تعذّرت المعالجة");
+                toast.success("تمت معالجة البلاغ");
+                qc.invalidateQueries({ queryKey: ["market-reports"] });
+              }}
+            >
+              تمت المعالجة
+            </Button>
+          </div>
+        ))}
+      </section>
     </main>
   );
 }
