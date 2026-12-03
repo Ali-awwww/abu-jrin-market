@@ -68,4 +68,31 @@ describe("OfferCard tel: link", () => {
       screen.getByText("ادفع نقداً عند الاستلام فقط — لا تحوّل أي مبلغ مقدماً لأي سبب"),
     ).toBeInTheDocument();
   });
+
+  it("N3: an expired offer hides the contact/booking buttons and is marked expired", () => {
+    render(
+      <OfferCard
+        offer={{ ...offer("0944000001"), expiry_date: "2020-01-01" }}
+        distance={null}
+      />,
+    );
+    expect(screen.getByText(/منتهٍ/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /اتصل بالدكان/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
+    // المفضلة والاتجاهات تبقيان — المخفي هو التواصل والحجز فقط.
+    expect(screen.getByRole("button", { name: /احفظ في المفضلة/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /الاتجاهات إلى الدكان/ })).toBeInTheDocument();
+  });
+
+  it("N3: a non-expired offer still shows both contact buttons", () => {
+    render(
+      <OfferCard
+        offer={{ ...offer("0944000001"), expiry_date: "2999-01-01" }}
+        distance={null}
+      />,
+    );
+    expect(screen.getByRole("link", { name: /اتصل بالدكان/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /احجز عبر واتساب/ })).toBeInTheDocument();
+    expect(screen.queryByText(/منتهٍ/)).toBeNull();
+  });
 });
