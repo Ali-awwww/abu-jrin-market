@@ -9,7 +9,7 @@ import { OpenBadge } from "@/components/market/OpenBadge";
 import { DemoBadge } from "@/components/market/DemoBadge";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { directionsLink, fetchShop, fetchShopProducts, formatSyp, formatUsd, hoursLabel, intlPhone, isShopTemporarilyClosed } from "@/lib/market";
+import { directionsLink, fetchShop, fetchShopProducts, formatSyp, formatUsd, hoursLabel, intlPhone, isProductAvailable, isShopTemporarilyClosed } from "@/lib/market";
 import { isFavoriteShop, isFollowingShop, toggleFavoriteShop, toggleFollowShop, toggleOpenAlert, wantsOpenAlert } from "@/lib/local";
 
 const REPORT_REASONS = ["سعر خادع", "الصورة ليست للمنتج", "الدكان مغلق نهائياً", "غير ذلك"] as const;
@@ -139,7 +139,7 @@ function ShopPage() {
                   )}
                   {formatSyp(p.price_syp)} · <span className="text-muted-foreground">{formatUsd(p.price_usd)}</span> / {p.unit}
                 </p>
-                <p className={p.stock <= 0 ? "text-destructive" : "text-muted-foreground"}>{p.stock <= 0 ? "نفدت الكمية" : `متوفر: ${p.stock} ${p.unit}`}</p>
+                <p className={!isProductAvailable(p) ? "text-destructive" : "text-muted-foreground"}>{!isProductAvailable(p) ? "نفدت الكمية" : `متوفر: ${p.stock} ${p.unit}`}</p>
               </div>
             </Link>
           </li>
