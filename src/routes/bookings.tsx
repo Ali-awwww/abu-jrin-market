@@ -1,13 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { bookingLink, fetchOffers, fetchShops, isShopTemporarilyClosed, PICKUP_TIME_OPTIONS, pickupTimeToMs, rebookError } from "@/lib/market";
+import { availablePickupOptions, bookingLink, fetchOffers, fetchProduct, fetchShops, isProductExpired, isShopTemporarilyClosed, pickupTimeToMs, rebookError } from "@/lib/market";
 import {
-  BOOKING_STATUS_LABEL, loadBookings, mergeServerBookingStatuses, updateBookingStatus, upcomingBookingReminders,
+  applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, BOOKING_STATUS_LABEL, loadBookings, mergeServerBookingStatuses, persistBookings, retryOrphanBookings, upcomingBookingReminders,
   type BookingStatus, type LocalBooking, type ServerBookingRow,
 } from "@/lib/local";
 
@@ -49,13 +49,82 @@ function BookingsPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("bookings")
-        .select("id, status, pickup_time, pickup_at")
+        .select("id, status, pickup_time, pickup_at, client_key, product_id, shop_id, buyer_id, qty")
         .eq("buyer_id", user!.id);
       if (error) throw error;
       return (data ?? []) as ServerBookingRow[];
     },
   });
-  const displayList = serverBookings.data ? mergeServerBookingStatuses(list, serverBookings.data) : list;
+  // S2: عند فتح «حجوزاتي» — مرة واحدة لكل زيارة — تُطابَق الحجوزات
+  // اليتيمة (بلا serverId) بصفوف الخادم عبر client_key (وإرشادياً
+  // لليتيم القديم بلا clientKey: صف بـ client_key NULL مطابق
+  // ومرشح وحيد)، ثم يُعاد إدخال الباقين بإدخال عادي — تعارض 23505
+  // على client_key يعني «الصف موجود» فيُختم بمعرّفه بلا كتابة فوقه
+  // أبداً، فلا يتكرر صف ولا تُرجَع حالة مؤكدة إلى pending.
+  // للمشتري المسجّل ننتظر جلب الخادم أولاً لتعمل المطابقة؛ للضيف
+  // (بلا استعلام خادم) تُعاد الإدخالات مباشرة.
+  const s2DoneRef = useRef(false);
+  useEffect(() => {
+    if (s2DoneRef.current) return;
+    const rows = serverBookings.data;
+    if (user && !rows) return;
+    s2DoneRef.current = true;
+    void (async () => {
+      let current = loadBookings();
+      if (rows) {
+        const merged = mergeServerBookingStatuses(current, rows, user?.id ?? null);
+        if (merged.some((b, i) => !!b.serverId && b.serverId !== current[i]?.serverId)) {
+          persistBookings(merged);
+          current = merged;
+          setList(merged);
+        }
+      }
+      const { list: next, succeeded } = await retryOrphanBookings(current, user?.id ?? null, async (row) => {
+        if (user) {
+          // إدخال عادي (لا upsert): تعارض UNIQUE على client_key
+          // (23505) يعني الصف موجود أصلاً — نجلبه لنختم بمعرّفه،
+          // ولا نكتب فوقه شيئاً أبداً (حالة confirmed تبقى confirmed).
+          const { data, error } = await supabase
+            .from("bookings")
+            .insert(row)
+            .select("id")
+            .maybeSingle();
+          if (!error) {
+            const id = (data?.id as string | undefined) ?? null;
+            return id ? { serverId: id } : null;
+          }
+          if ((error as { code?: string }).code !== "23505") {
+            console.warn("تعذّرت إعادة إدخال حجز يتيم على الخادم:", error.message);
+            return null;
+          }
+          const { data: existing } = await supabase
+            .from("bookings")
+            .select("id")
+            .eq("client_key", row.client_key)
+            .maybeSingle();
+          const existingId = (existing?.id as string | undefined) ?? null;
+          return existingId ? { serverId: existingId } : null;
+        }
+        // ضيف: الإدخال بلا RETURNING — سياسة القراءة لا تغطي صفوف
+        // الضيوف، فـ .select("id") يُسقط الإدخال كله بخرق RLS والصف
+        // لا يُنشأ أبداً (عيب v1.5.9 الصامت نفسه). بلا select ينجح
+        // الإدخال ويُعلَّم synced دون معرّف. وتعرض 23505 يعني الصف
+        // موجود أصلاً فيُعلَّم synced بلا كتابة فوقه.
+        const { error } = await supabase.from("bookings").insert(row);
+        if (!error) return { synced: true };
+        if ((error as { code?: string }).code === "23505") return { alreadyExists: true };
+        console.warn("تعذّرت إعادة إدخال حجز يتيم على الخادم:", error.message);
+        return null;
+      });
+      if (succeeded > 0) {
+        persistBookings(next);
+        setList(next);
+        void qc.invalidateQueries({ queryKey: ["my-bookings"] });
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverBookings.data, user?.id]);
+  const displayList = serverBookings.data ? mergeServerBookingStatuses(list, serverBookings.data, user?.id ?? null) : list;
   // S1: التذكير يُحسب من القائمة المدموجة لا من المحلية وحدها، فيتوقف
   // عن حجز علّمه المالك «تم الاستلام» أو «لم يحضر»، ويتبع وقت الخادم.
   const reminders = upcomingBookingReminders(Date.now(), displayList);
@@ -65,11 +134,24 @@ function BookingsPage() {
   }
 
   async function setStatus(id: string, serverId: string | null | undefined, status: BookingStatus) {
-    updateBookingStatus(id, status);
+    // O1 (جولة الإصلاح): لقطة للقائمة المحلية قبل الكتابة المتفائلة،
+    // تُستعاد عند فشل الخادم — فلا تبقى حالة محلية كاذبة بعد إعادة
+    // تحميل بلا اتصال. التنبيه عند الفشل صادق: الحالة السابقة بقيت.
+    const prevLocal = loadBookings();
+    persistBookings(applyLocalStatus(prevLocal, id, status));
     if (serverId) {
+      // O1: تحديث متفائل لذاكرة الاستعلام — تظهر الحالة فوراً في
+      // العرض (المدموج من الخادم) بدل انتظار إعادة الجلب؛ وعند فشل
+      // الخادم تُستعاد الذاكرة السابقة فيعود العرض لحقيقة الخادم.
+      const key = ["my-bookings", user?.id] as const;
+      const prev = qc.getQueryData<ServerBookingRow[]>(key);
+      if (prev) qc.setQueryData(key, applyOptimisticStatus(prev, serverId, status));
       const { error } = await supabase.from("bookings").update({ status }).eq("id", serverId);
-      if (error) toast.error("حُدثت الحالة محلياً فقط — تعذّر تحديثها عند المالك");
-      else void qc.invalidateQueries({ queryKey: ["my-bookings"] });
+      if (error) {
+        persistBookings(prevLocal);
+        if (prev) qc.setQueryData(key, prev);
+        toast.error("تعذّر تحديث الحالة عند المالك — بقيت الحالة السابقة");
+      } else void qc.invalidateQueries({ queryKey: ["my-bookings"] });
     }
     refresh();
   }
@@ -77,8 +159,19 @@ function BookingsPage() {
   async function rebook(b: LocalBooking) {
     const offer = (offers.data ?? []).find((o) => o.id === b.productId);
     const shop = (shops.data ?? []).find((s) => s.id === b.shopId);
-    // قبل فتح واتساب: الوجود، ثم الإغلاق المؤقت، ثم النفاد، ثم الكمية (D2/D3).
-    const err = rebookError(offer, shop, b.qty);
+    // N10: منتج منتهٍ مصفّى من fetchOffers فلا يصل كعرض — عند غيابه
+    // نجلبه مباشرة لنميّز «منتهٍ» عن «غير متاح» في الرسالة.
+    let expired = false;
+    if (!offer) {
+      try {
+        const p = await fetchProduct(b.productId);
+        expired = !!p && isProductExpired(p);
+      } catch {
+        // يبقى الخطأ العام.
+      }
+    }
+    // قبل فتح واتساب: الوجود، ثم النفاد، ثم الإغلاق المؤقت، ثم الكمية (D2/D3).
+    const err = rebookError(offer, shop, b.qty, expired);
     if (err) {
       toast.error(err);
       return;
@@ -126,7 +219,7 @@ function BookingsPage() {
               {rescheduling === b.id && (
                 <div className="flex gap-2">
                   <select className="flex-1 rounded-xl border border-input bg-background px-3 py-2 text-lg" value={newTime} onChange={(e) => setNewTime(e.target.value)}>
-                    {PICKUP_TIME_OPTIONS.map((t) => (
+                    {availablePickupOptions().map((t) => (
                       <option key={t}>{t}</option>
                     ))}
                   </select>
@@ -142,24 +235,43 @@ function BookingsPage() {
                         toast.warning("كان هذا الحجز مؤكَّداً — الموعد الجديد يعيده إلى «بانتظار التأكيد» ويحتاج تأكيد المالك مجدداً");
                       }
                       const pickupAt = pickupTimeToMs(newTime);
-                      const all = loadBookings().map((x) =>
-                        x.id === b.id ? { ...x, pickupTime: newTime, pickupAt: pickupAt ?? null, status: "pending" as BookingStatus } : x,
-                      );
-                      try {
-                        localStorage.setItem("abu-jrin-bookings", JSON.stringify(all));
-                      } catch {
-                        // تجاهل.
-                      }
+                      // O1 (جولة الإصلاح): لقطة للقائمة المحلية قبل
+                      // الكتابة المتفائلة، تُستعاد عند فشل الخادم —
+                      // فلا يبقى موعد محلي كاذب بعد إعادة تحميل بلا
+                      // اتصال. وتنبيه النجاح مؤجَّل حتى نجاح الخادم
+                      // فعلاً (أو فوراً لحجز بلا serverId: المحلي
+                      // هو الحقيقة الوحيدة فيه).
+                      const prevLocal = loadBookings();
+                      persistBookings(applyLocalReschedule(prevLocal, b.id, newTime, pickupAt ?? null));
                       if (b.serverId) {
+                        // O1: تحديث متفائل لذاكرة الاستعلام بالموعد الجديد
+                        // + «بانتظار التأكيد»؛ وعند فشل الخادم تُستعاد
+                        // الذاكرة السابقة فيعود العرض لحقيقة الخادم.
+                        const key = ["my-bookings", user?.id] as const;
+                        const prevRows = qc.getQueryData<ServerBookingRow[]>(key);
+                        if (prevRows)
+                          qc.setQueryData(
+                            key,
+                            applyOptimisticReschedule(prevRows, b.serverId, newTime, pickupAt ? new Date(pickupAt).toISOString() : null),
+                          );
                         void supabase.from("bookings").update({ pickup_time: newTime, pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null, status: "pending" }).eq("id", b.serverId)
                           .then(
-                            () => { void qc.invalidateQueries({ queryKey: ["my-bookings"] }); },
-                            () => { /* بلا اتصال: تبقى النسخة المحلية هي المعروضة */ },
+                            () => {
+                              void qc.invalidateQueries({ queryKey: ["my-bookings"] });
+                              toast.success("تمت إعادة الجدولة — أرسل رسالة واتساب جديدة للمالك ليؤكدها");
+                            },
+                            () => {
+                              persistBookings(prevLocal);
+                              if (prevRows) qc.setQueryData(key, prevRows);
+                              toast.error("تعذّر تحديث الموعد عند المالك — بقي الموعد السابق");
+                              refresh();
+                            },
                           );
+                      } else {
+                        toast.success("تمت إعادة الجدولة — أرسل رسالة واتساب جديدة للمالك ليؤكدها");
                       }
                       setRescheduling(null);
                       refresh();
-                      toast.success("تمت إعادة الجدولة — أرسل رسالة واتساب جديدة للمالك ليؤكدها");
                     }}
                   >
                     حفظ الموعد الجديد
