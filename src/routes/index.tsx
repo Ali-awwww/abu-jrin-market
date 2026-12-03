@@ -1,15 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { LogIn } from "lucide-react";
 import { SearchBar } from "@/components/market/SearchBar";
 import { MapBox } from "@/components/market/MapBox";
 import { DemoBadge } from "@/components/market/DemoBadge";
 import { OpenBadge } from "@/components/market/OpenBadge";
+import { ProductImage } from "@/components/market/ProductImage";
 import { useBuyerLocation } from "@/components/market/useLocation";
 import { useAuth } from "@/lib/auth";
 import {
-  CATEGORIES, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, inviteNeighbourLink, isShopOpen, shopDistance, sortOffers, type Offer,
+  CATEGORIES, cacheAgeLabel, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
 } from "@/lib/market";
+import { checkFollowedShopNewProducts, checkReopenedShops, isComfortableView, loadFavorites } from "@/lib/local";
 
 
 export const Route = createFileRoute("/")({
@@ -45,8 +48,14 @@ function OfferMiniCard({ o }: { o: Offer }) {
       params={{ productId: o.id }}
       className="w-40 shrink-0 rounded-2xl border-2 border-accent bg-card p-3 shadow-soft"
     >
+      <ProductImage src={(o as Offer & { photoSrc?: string | null }).photoSrc} alt={o.name} className="h-24 w-full rounded-xl object-cover" />
       <p className="text-xl font-bold">{o.name}</p>
-      <p className="text-lg font-extrabold text-primary">{formatSyp(o.price_syp)}</p>
+      <p className="text-lg font-extrabold text-primary">
+        {o.old_price_syp != null && o.old_price_syp > o.price_syp && (
+          <span className="me-2 text-sm font-normal text-muted-foreground line-through">{formatSyp(o.old_price_syp)}</span>
+        )}
+        {formatSyp(o.price_syp)}
+      </p>
       <p className="text-base text-muted-foreground">{formatUsd(o.price_usd)} / {o.unit}</p>
       <p className="mt-1 text-sm font-medium">🏪 {o.shop.name}</p>
       <DemoBadge show={o.shop.is_demo} />
@@ -58,12 +67,39 @@ function OfferMiniCard({ o }: { o: Offer }) {
 export function Home() {
   const { user } = useAuth();
   const pos = useBuyerLocation();
+  const comfortable = isComfortableView();
   const offers = useQuery({ queryKey: ["offers", "all"], queryFn: () => fetchOffers({}) });
   const shops = useQuery({ queryKey: ["shops"], queryFn: fetchShops });
-  const sortedShops = [...(shops.data ?? [])].sort(
+  // النسخة المحفوظة دون اتصال (92): عند فشل الجلب تُعرض آخر نسخة
+  // محفوظة (قراءة فقط) مع شارة قِدَمها — لا تُعرض أبداً كأنها حديثة.
+  const [cachedOffers, setCachedOffers] = useState(() => loadOffersCache());
+  const [cachedShops, setCachedShops] = useState(() => loadShopsCache());
+  const offlineOffers = offers.isError && !offers.data && cachedOffers;
+  const offlineShops = shops.isError && !shops.data && cachedShops;
+  const shownOffers = offers.data ?? (offlineOffers ? cachedOffers!.offers : []);
+  const shownShops = shops.data ?? (offlineShops ? cachedShops!.shops : []);
+  const sortedShops = [...shownShops].sort(
     (a, b) => (shopDistance(a, pos) ?? 999) - (shopDistance(b, pos) ?? 999),
   );
-  const cheapest = cheapestToday(offers.data ?? []);
+  const cheapest = cheapestToday(shownOffers);
+  const newest = sortOffers(shownOffers, "newest", pos).slice(0, 6);
+  const favCount = loadFavorites().products.length + loadFavorites().shops.length;
+
+  // تنبيهات هادئة عند فتح التطبيق: منتج جديد في دكان يُتابعه (99)
+  // ودكان عاد مفتوحاً بعد إغلاق مؤقت (114 مدمجة مع 101 — إشارة محلية).
+  useEffect(() => {
+    if (offers.data) {
+      checkFollowedShopNewProducts(offers.data);
+      setCachedOffers(loadOffersCache());
+    }
+  }, [offers.data]);
+  useEffect(() => {
+    if (shops.data) {
+      checkReopenedShops(shops.data);
+      setCachedShops(loadShopsCache());
+    }
+  }, [shops.data]);
+
 
 
   return (
@@ -82,50 +118,67 @@ export function Home() {
       </header>
 
 
+      {(offlineOffers || offlineShops) && (
+        <p className="rounded-2xl border border-accent bg-card p-3 text-center text-lg font-bold">
+          📶 نسخة محفوظة — قد تكون قديمة ({offlineOffers ? cacheAgeLabel(cachedOffers!.at) : cacheAgeLabel(cachedShops!.at)}) — تحقق من الاتصال قبل الحجز
+        </p>
+      )}
+
       <SearchBar />
 
+      {comfortable && (
+        <section className="rounded-2xl border border-border bg-card p-4 text-center shadow-soft">
+          <Link to="/favorites" className="text-xl font-bold text-primary">❤️ مفضلتي {favCount > 0 ? `(${favCount})` : ""}</Link>
+          <p className="mt-1 text-base text-muted-foreground">منتجاتك ودكاكينك المحفوظة للرجوع إليها بسرعة.</p>
+          <Link to="/search" search={{ q: undefined, cat: undefined }} className="mt-3 inline-flex rounded-xl bg-primary px-5 py-3 text-lg font-bold text-primary-foreground">كل الأقسام والبحث</Link>
+        </section>
+      )}
 
-      <section>
-        <h2 className="mb-3 text-xl font-bold">الأقسام</h2>
-        <div className="grid grid-cols-2 gap-2">
-          {CATEGORIES.map((c) => (
-            <Link
-              key={c.name}
-              to="/search"
-              search={{ q: undefined, cat: c.name }}
-              title={c.description}
-              className="flex flex-col items-center gap-1 rounded-2xl border border-border bg-card px-2 py-3 text-center text-base font-bold leading-tight shadow-soft active:scale-95"
-            >
-              <span className="text-3xl">{c.icon}</span>
-              <span>{c.name}</span>
-              <span className="text-sm font-normal text-muted-foreground">{c.description}</span>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-
-      <section>
-        <h2 className="mb-3 text-xl font-bold">💰 الأرخص اليوم</h2>
-        <div className="flex gap-3 overflow-x-auto pb-2">
-          {cheapest.map((o) => (
-            <OfferMiniCard key={o.id} o={o} />
-          ))}
-          {offers.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
-          {offers.isError && <p className="text-destructive">تعذّر تحميل المنتجات — تحقق من الاتصال وحاول مجدداً</p>}
-          {!offers.isLoading && !offers.isError && cheapest.length === 0 && (
-            <p className="text-muted-foreground">لا توجد منتجات بعد</p>
-          )}
-        </div>
-      </section>
+      {!comfortable && (
+        <section>
+          <h2 className="mb-3 text-xl font-bold">الأقسام</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {CATEGORIES.map((c) => (
+              <Link
+                key={c.name}
+                to="/search"
+                search={{ q: undefined, cat: c.name }}
+                title={c.description}
+                className="flex flex-col items-center gap-1 rounded-2xl border border-border bg-card px-2 py-3 text-center text-base font-bold leading-tight shadow-soft active:scale-95"
+              >
+                <span className="text-3xl">{c.icon}</span>
+                <span>{c.name}</span>
+                <span className="text-sm font-normal text-muted-foreground">{c.description}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
 
-      {!offers.isError && (
+      {!comfortable && (
+        <section>
+          <h2 className="mb-3 text-xl font-bold">💰 الأرخص اليوم</h2>
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {cheapest.map((o) => (
+              <OfferMiniCard key={o.id} o={o} />
+            ))}
+            {offers.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
+            {offers.isError && !offlineOffers && <p className="text-destructive">تعذّر تحميل المنتجات — تحقق من الاتصال وحاول مجدداً</p>}
+            {!offers.isLoading && !offers.isError && cheapest.length === 0 && (
+              <p className="text-muted-foreground">لا توجد منتجات بعد</p>
+            )}
+          </div>
+        </section>
+      )}
+
+
+      {!comfortable && !offers.isError && newest.length > 0 && (
         <section>
           <h2 className="mb-3 text-xl font-bold">🆕 وصل حديثاً</h2>
           <p className="mb-3 text-base text-muted-foreground">أحدث المنتجات المضافة أو المحدَّثة في السوق — أي تعديل للمنتج يعيد رفعه إلى الأعلى.</p>
           <div className="flex gap-3 overflow-x-auto pb-2">
-            {sortOffers(offers.data ?? [], "newest", pos).slice(0, 6).map((o) => (
+            {newest.map((o) => (
               <OfferMiniCard key={o.id} o={o} />
             ))}
             {offers.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
@@ -136,7 +189,10 @@ export function Home() {
 
       <section>
         <h2 className="mb-3 text-xl font-bold">🏪 الدكاكين القريبة منك</h2>
-        {shops.data && shops.data.length === 0 && (
+        {shops.isError && !offlineShops && (
+          <p className="text-destructive">تعذّر تحميل الدكاكين — تحقق من الاتصال وحاول مجدداً</p>
+        )}
+        {shownShops.length === 0 && !shops.isLoading && !shops.isError && (
           <p className="text-muted-foreground">لا توجد دكاكين بعد</p>
         )}
         <ul className="space-y-2">
@@ -153,26 +209,30 @@ export function Home() {
             </li>
           ))}
         </ul>
-        {shops.data && (
+        {shownShops.length > 0 && (
           <p className="mt-2 text-sm text-muted-foreground">
-            مفتوح الآن: {shops.data.filter((s) => isShopOpen(s)).length} من {shops.data.length}
+            مفتوح الآن: {shownShops.filter((s) => isShopOpen(s) && !isShopTemporarilyClosed(s)).length} من {shownShops.length}
           </p>
         )}
       </section>
 
 
-      <section>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-xl font-bold">🗺️ خريطة القرية</h2>
-          <Link to="/map" className="text-lg font-bold text-primary">تكبير الخريطة</Link>
-        </div>
-        <MapBox shops={shops.data ?? []} height={220} />
-      </section>
-      <section className="rounded-2xl border border-border bg-card p-4 text-center shadow-soft">
-        <h2 className="text-xl font-bold">ادعُ جارك</h2>
-        <p className="mt-1 text-base text-muted-foreground">عندك جار عنده دكان؟ ادعُه يفتح دكانه في السوق أو يحمّل التطبيق.</p>
-        <a href={inviteNeighbourLink()} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-lg font-bold text-primary-foreground shadow-soft">ادعُ جارك عبر واتساب</a>
-      </section>
+      {!comfortable && (
+        <section>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-xl font-bold">🗺️ خريطة القرية</h2>
+            <Link to="/map" className="text-lg font-bold text-primary">تكبير الخريطة</Link>
+          </div>
+          <MapBox shops={shownShops} height={220} />
+        </section>
+      )}
+      {!comfortable && (
+        <section className="rounded-2xl border border-border bg-card p-4 text-center shadow-soft">
+          <h2 className="text-xl font-bold">ادعُ جارك</h2>
+          <p className="mt-1 text-base text-muted-foreground">عندك جار عنده دكان؟ ادعُه يفتح دكانه في السوق أو يحمّل التطبيق.</p>
+          <a href={inviteNeighbourLink()} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-lg font-bold text-primary-foreground shadow-soft">ادعُ جارك عبر واتساب</a>
+        </section>
+      )}
       <section className="pb-2 text-center">
             <a href="https://apps-showcase.pages.dev" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-lg font-bold text-primary-foreground shadow-soft">تطبيقاتنا</a>
       </section>
