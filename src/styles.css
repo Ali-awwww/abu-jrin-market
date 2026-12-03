@@ -139,3 +139,9 @@
 html { font-size: 17px; }
 body { font-family: var(--font-sans); }
 .leaflet-container { font-family: var(--font-sans); }
+
+/* العرض المريح (107): خط أكبر وأهداف لمس أكبر — يُفعَّل بصنف على غلاف
+ * الجذر من __root.tsx. لا يخفي أي ميزة؛ الرئيسية نفسها تختصر أقسامها. */
+.comfortable-view { font-size: 1.18rem; }
+.comfortable-view button, .comfortable-view a { min-height: 3.25rem; }
+.comfortable-view input, .comfortable-view select, .comfortable-view textarea { font-size: 1.15rem; }
