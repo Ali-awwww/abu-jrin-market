@@ -40,7 +40,7 @@ export const PHOTO_REMINDER_SNOOZE_HOURS = 5;
 
 const PHOTO_REMINDER_SNOOZE_KEY = "abu-jrin-photo-reminder-snooze";
 
-/** عمر آخر تحديث للمنتج بالساعات، أو null إن لم يكن معروفاً. */
+/** عمر آخر تحديث للمنتج بالساعات، أو null إن لم يُعرف. */
 export function photoAgeHours(updatedAt: string | undefined | null, now: number = Date.now()): number | null {
   if (!updatedAt) return null;
   const t = new Date(updatedAt).getTime();
@@ -227,9 +227,13 @@ export function isValidAnnouncement(text: string): boolean {
   if (!t || t.length > 140) return false;
   if (/[\r\n]/.test(t)) return false;
   if (/https?:\/\/|www\./i.test(t)) return false;
-  const lower = t.toLowerCase();
-  if (KNOWN_LINK_DOMAINS.some((d) => lower.includes(d))) return false;
-  if (/[a-z0-9-]+\.[a-z]{2,}(\/\S*)?/i.test(t)) return false;
+  // N5: «wa. me» بمسافة (أو محرف صفري) يتجاوز فحص النطاق — تُطبع كل
+  // المسافات البيضاء والمحارف الصفرية قبل فحص النطاقات، فلا يمرّ رابط
+  // مموّه بمسافة. النص العربي العادي لا يتأثر: لا كلمة لاتينية فيه
+  // تتحول إلى نطاق بعد التطبيع.
+  const squashed = t.toLowerCase().replace(/[\s\u200b\u200c\u200d\ufeff]+/g, "");
+  if (KNOWN_LINK_DOMAINS.some((d) => squashed.includes(d))) return false;
+  if (/[a-z0-9-]+\.[a-z]{2,}(\/\S*)?/i.test(squashed)) return false;
   return true;
 }
 export function hoursLabel(s: Pick<Shop, "open_time" | "close_time">) {
@@ -338,6 +342,7 @@ export function whatsappLink(phone: string, product: string, unit: string, qty =
  * الكمية تُطهَّر هنا (D3): غير الرقمية أو ≤0 تصير 1 — لا تصل واتساب
  * كمية 0 أو سالبة أبداً. حد المخزون يُفرض حيث يُعرف (bookingQtyError
  * في صفحة المنتج وإعادة الحجز) لأن هذه الدالة لا تعرف المخزون.
+ * الحد الأقصى المطلق (N4) يُفرض هنا أيضاً بالقصّ إلى MAX_BOOKING_QTY.
  */
 export function bookingLink(
   phone: string,
@@ -346,37 +351,61 @@ export function bookingLink(
   qty: number,
   pickupTime: string,
 ): string {
-  const q = Number.isFinite(qty) && qty > 0 ? qty : 1;
+  const q = Number.isFinite(qty) && qty > 0 ? Math.min(qty, MAX_BOOKING_QTY) : 1;
   const msg = `مرحباً، أريد حجز ${q} ${unit} ${product} للاستلام ${pickupTime}، وسأدفع نقداً عند الاستلام. هل الحجز مؤكد؟`;
   return `https://wa.me/${intlPhone(phone)}?text=${encodeURIComponent(msg)}`;
 }
 
 /**
- * تحقق من كمية الحجز (D3): أكبر من صفر، وبحد المخزون حيث يُعرف.
+ * الحد الأقصى المطلق لكمية الحجز الواحد (N4): بلا حدّ أعلى كان
+ * بإمكان مشترٍ حجز آلاف الكيلوغرامات دفعة واحدة (خطأ إدخال أو عبث).
+ * 100 وحدة/كغ سقف سخي لسوق قرية (أعلى بكثير من حاجة بيت)، ويُفرض في
+ * الواجهة (bookingQtyError) وعند الحفظ (saveBooking) وعند الإرسال
+ * (bookingLink يقصّ)، لا في الواجهة وحدها.
+ */
+export const MAX_BOOKING_QTY = 100;
+
+/**
+ * تحقق من كمية الحجز (D3): أكبر من صفر، وبحد المخزون حيث يُعرف،
+ * وبحد أقصى مطلق MAX_BOOKING_QTY حتى بلا مخزون معروف (N4).
  * يرجع رسالة خطأ عربية أو null. الكمية العشرية مسموحة (كيلو).
  */
 export function bookingQtyError(qty: number, stock: number | null, unit?: string): string | null {
   if (!Number.isFinite(qty) || qty <= 0) return "أدخل كمية أكبر من صفر";
   if (stock != null && qty > stock)
     return `الكمية المتوفرة ${stock}${unit ? ` ${unit}` : ""} فقط — عدّل الكمية`;
+  if (qty > MAX_BOOKING_QTY)
+    return `الكمية القصوى للحجز الواحد ${MAX_BOOKING_QTY}${unit ? ` ${unit}` : ""} — قسّمها على حجزين إن احتجت أكثر`;
   return null;
 }
 
 /**
  * هل إعادة الحجز مسموحة الآن (D2)؟ يرجع رسالة خطأ عربية أو null.
- * يفحص الوجود ثم الإغلاق المؤقت ثم النفاد ثم الكمية — قبل فتح واتساب.
+ * يفحص الوجود ثم النفاد ثم الإغلاق المؤقت ثم الكمية — قبل فتح واتساب.
+ * (N9: التعليق هنا يوافق ترتيب الكود الفعلي؛ كان يقول «الإغلاق ثم
+ * النفاد» خطأً.) المنتج المنتهي (N10) له رسالة مميزة لا العامة،
+ * ويُمرَّر عبر حقل expiry_date في العرض أو عبر expired عند غياب العرض
+ * (مصفّى من fetchOffers فلا يصل هنا أصلاً).
  */
 export function rebookError(
-  offer: { stock: number } | null | undefined,
+  offer: { stock: number; expiry_date?: string | null } | null | undefined,
   shop: Pick<Shop, "temp_closed" | "closed_until" | "closed_message"> | null | undefined,
   qty: number,
+  expired = false,
 ): string | null {
-  if (!offer || !shop) return "تعذّر إعادة الحجز — المنتج أو الدكان غير متاح حالياً";
+  if (!offer || !shop)
+    return expired
+      ? "هذا المنتج منتهي الصلاحية — أُزيل من البيع ولا يمكن إعادة حجزه"
+      : "تعذّر إعادة الحجز — المنتج أو الدكان غير متاح حالياً";
+  if (isProductExpired(offer))
+    return "هذا المنتج منتهي الصلاحية — أُزيل من البيع ولا يمكن إعادة حجزه";
   if (offer.stock <= 0) return "المنتج نافد حالياً — أُزيل من الحجز، اطلب تنبيهاً عند عودته من صفحته";
   if (isShopTemporarilyClosed(shop)) return `${tempClosedLabel(shop)} — لا يمكن إعادة الحجز الآن`;
   if (!Number.isFinite(qty) || qty <= 0) return "كمية هذا الحجز غير صالحة — أعد الحجز من صفحة المنتج";
   if (qty > offer.stock)
     return `الكمية المحجوزة (${qty}) أكبر من المتوفر حالياً (${offer.stock}) — عدّل الكمية من صفحة المنتج`;
+  if (qty > MAX_BOOKING_QTY)
+    return `الكمية المحجوزة (${qty}) أكبر من الحد الأقصى للحجز الواحد (${MAX_BOOKING_QTY}) — عدّل الكمية من صفحة المنتج`;
   return null;
 }
 
@@ -431,12 +460,23 @@ function damascusWallToMs(year: number, month: number, day: number, hour: number
  * بين ~17:00 شتاءً و~19:30 صيفاً، والتذكير نافذته ساعتان فيغطي
  * الفرق)؛ «غداً صباحاً/ظهراً» = 09:00 / 12:00 بتوقيت دمشق.
  * يرجع null لتسمية غير معروفة.
+ * (N1/N8: إن تجاوز الوقت 18:00 دمشق، «اليوم قبل المغرب» يدوَّر إلى
+ * مغرب الغد بدل طابع ماضٍ — فلا تذكير ميت ولا رسالة واتساب بتسمية
+ * منتهية. نموذج الحجز يخفي الخيار أصلاً بعد 18:00 عبر
+ * availablePickupOptions؛ التدوير هنا حماية للمسار القديم والاستدعاء
+ * المباشر.)
  */
 export function pickupTimeToMs(label: string, now: number = Date.now()): number | null {
   if (label === "اليوم بعد ساعة") return now + 3600_000;
   if (label === "اليوم بعد ساعتين") return now + 2 * 3600_000;
   const p = damascusParts(now);
-  if (label === "اليوم قبل المغرب") return damascusWallToMs(p.year, p.month, p.day, 18, 0);
+  if (label === "اليوم قبل المغرب") {
+    const today = damascusWallToMs(p.year, p.month, p.day, 18, 0);
+    if (today > now) return today;
+    // تجاوز المغرب: مغرب الغد (Date.UTC يدوّر الشهر/السنة تلقائياً).
+    const t = new Date(Date.UTC(p.year, p.month - 1, p.day + 1));
+    return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 18, 0);
+  }
   // غداً: Date.UTC يدوّر الشهر/السنة تلقائياً عند تجاوز آخر الشهر.
   const t = new Date(Date.UTC(p.year, p.month - 1, p.day + 1));
   if (label === "غداً صباحاً")
@@ -444,6 +484,25 @@ export function pickupTimeToMs(label: string, now: number = Date.now()): number 
   if (label === "غداً ظهراً")
     return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 12, 0);
   return null;
+}
+
+/**
+ * خيارات وقت الاستلام المتاحة الآن (N8): تُستبعد الخيارات التي صار
+ * وقتها ماضياً — عملياً «اليوم قبل المغرب» بعد 18:00 دمشق؛ «بعد
+ * ساعة/ساعتين» و«غداً» مستقبلية دائماً. تُستخدم في نموذج الحجز
+ * وإعادة الجدولة فلا يُعرض خيار منتهٍ أصلاً.
+ */
+export function availablePickupOptions(now: number = Date.now()): readonly string[] {
+  return PICKUP_TIME_OPTIONS.filter((label) => {
+    if (label === "اليوم قبل المغرب") {
+      // مغرب اليوم نفسه — لا المدوَّر إلى الغد: بعد 18:00 يُخفى الخيار
+      // (التدوير في pickupTimeToMs حماية للمسار القديم فقط).
+      const p = damascusParts(now);
+      return damascusWallToMs(p.year, p.month, p.day, 18, 0) > now;
+    }
+    const t = pickupTimeToMs(label, now);
+    return t != null && t > now;
+  });
 }
 
 /* ---------- تاريخ الانتهاء (109) ---------- */
