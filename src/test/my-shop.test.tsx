@@ -86,6 +86,7 @@ describe("toggle product visibility", () => {
     expect(setVisibleMock).toHaveBeenCalledWith({ ...product, visible: false }, true);
   });
 });
+
 describe("renew product (once a day)", () => {
   it("a renew inside the daily limit is blocked before any server call", async () => {
     canRenewMock.mockReturnValue(false);
@@ -97,17 +98,17 @@ describe("renew product (once a day)", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
-it("a successful renew records the day, toasts success and refreshes", async () => {
-      const onDone = vi.fn();
-  await renewProductForOwner(product, onDone);
-  expect(renewMock).toHaveBeenCalledWith(product);
-  expect(markRenewedMock).toHaveBeenCalledWith(product.id);
-  expect(toastSuccess).toHaveBeenCalledWith("تم تجديد المنتج — ظهر في أعلى «وصل حديثاً»");
-  expect(onDone).toHaveBeenCalledTimes(1);
-});
+  it("a successful renew records the day, toasts success and refreshes", async () => {
+    const onDone = vi.fn();
+    await renewProductForOwner(product, onDone);
+    expect(renewMock).toHaveBeenCalledWith(product);
+    expect(markRenewedMock).toHaveBeenCalledWith(product.id);
+    expect(toastSuccess).toHaveBeenCalledWith("تم تجديد المنتج — ظهر في أعلى «وصل حديثاً»");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
 
   it("a failed renew shows an Arabic error and does not record the day", async () => {
-    renewMock.mockResolveValue({ ok: false, error: "offline"});
+    renewMock.mockResolvedValue({ ok: false, error: "offline" });
     const onDone = vi.fn();
     await renewProductForOwner(product, onDone);
     expect(markRenewedMock).not.toHaveBeenCalled();
