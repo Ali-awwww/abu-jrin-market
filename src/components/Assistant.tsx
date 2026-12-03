@@ -20,7 +20,9 @@ type VoiceStatus = {
 } | null;
 
 // اللغة العربية المستخدمة في كل مكان في التطبيق (نفسها في كود الويب القديم)
-const AR_LOCALE = "ar-SA";
+// الشامية (ar-SY) لا السعودية: أهل القرية يتكلمون الشامية ونماذج الفصحى
+// تفشل على اللهجات — تغيير لغة التعرّف الصوتي فقط، بلا مساس بمسار Gemini.
+const AR_LOCALE = "ar-SY";
 
 export function Assistant() {
   const [isOpen, setIsOpen] = useState(false);
