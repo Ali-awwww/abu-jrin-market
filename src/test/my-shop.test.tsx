@@ -48,10 +48,11 @@ const product: Product = {
   visible: true,
 };
 
-const draft = (over: Partial<{ price_syp: string; price_usd: string; stock: string }> = {}) => ({
+const draft = (over: Partial<{ price_syp: string; price_usd: string; stock: string; expiry_date: string }> = {}) => ({
   price_syp: "7000",
   price_usd: "0.5",
   stock: "5",
+  expiry_date: "",
   ...over,
 });
 
@@ -137,5 +138,29 @@ describe("validateProductDraft", () => {
     expect(validateProductDraft(draft({ price_usd: "abc" }))).toBe("أدخل السعر بالدولار رقماً صحيحاً");
     expect(validateProductDraft(draft({ stock: "كثير" }))).toBe("أدخل الكمية المتوفرة رقماً صحيحاً");
     expect(validateProductDraft(draft({ stock: "" }))).toBe("أدخل الكمية المتوفرة رقماً صحيحاً");
+  });
+
+  it("blocks a past or malformed expiry date, accepts a future one", () => {
+    expect(validateProductDraft(draft({ expiry_date: "2020-01-01" }))).toBe(
+      "أدخل تاريخ انتهاء صحيحاً (YYYY-MM-DD) وليس في الماضي",
+    );
+    expect(validateProductDraft(draft({ expiry_date: "10-12-2026" }))).toBe(
+      "أدخل تاريخ انتهاء صحيحاً (YYYY-MM-DD) وليس في الماضي",
+    );
+    expect(validateProductDraft(draft({ expiry_date: "2999-01-01" }))).toBeNull();
+  });
+
+  it("D4: rejects impossible calendar dates (30 February never exists)", () => {
+    // Date.parse يدوّر «2027-02-30» إلى 2 مارس فيُقبل خطأً — التحقق الصارم يرفضه.
+    expect(validateProductDraft(draft({ expiry_date: "2027-02-30" }))).toBe(
+      "أدخل تاريخ انتهاء صحيحاً (YYYY-MM-DD) وليس في الماضي",
+    );
+    expect(validateProductDraft(draft({ expiry_date: "2026-02-30" }))).toBe(
+      "أدخل تاريخ انتهاء صحيحاً (YYYY-MM-DD) وليس في الماضي",
+    );
+    expect(validateProductDraft(draft({ expiry_date: "2027-04-31" }))).toBe(
+      "أدخل تاريخ انتهاء صحيحاً (YYYY-MM-DD) وليس في الماضي",
+    );
+    expect(validateProductDraft(draft({ expiry_date: "2028-02-29" }))).toBeNull(); // كبيسة حقيقية.
   });
 });
