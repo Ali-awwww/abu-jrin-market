@@ -105,6 +105,12 @@ export type Shop = {
   close_time: string;
   status: "pending" | "approved" | "rejected";
   is_demo?: boolean;
+  // v1.5.9 (101/102): إغلاق مؤقت ولوحة إعلانات — أعمدة جديدة من
+  // التهجير 0007؛ قبل تطبيقه حياً تكون undefined فيُعامل الدكان كمفتوح.
+  temp_closed?: boolean | null;
+  closed_message?: string | null;
+  closed_until?: string | null;
+  announcement?: string | null;
 };
 export type Product = {
   id: string;
@@ -120,6 +126,11 @@ export type Product = {
   visible: boolean;
   // يأتي من Supabase (select *) ويُحدَّث عند كل حفظ للمنتج، ويُستخدم لعمر الصورة في تذكير التجديد.
   updated_at?: string;
+  // v1.5.9 (108/109/93): الحالة وتاريخ الانتهاء والسعر قبل الخصم —
+  // أعمدة جديدة من التهجير 0008؛ قبل تطبيقه حياً تكون undefined.
+  condition?: "new" | "used" | string | null;
+  expiry_date?: string | null;
+  old_price_syp?: number | null;
 };
 export type Offer = Product & { shop: Shop };
 
@@ -147,6 +158,79 @@ export function isOpenAt(open: string, close: string, minutes: number): boolean 
 }
 export function isShopOpen(s: Pick<Shop, "open_time" | "close_time">, now?: Date) {
   return isOpenAt(s.open_time, s.close_time, villageMinutesNow(now));
+}
+
+/**
+ * هل الدكان مغلق مؤقتاً (101)؟ مفعّل فقط إن كان temp_closed صحيحاً ولم
+ * يحلّ تاريخ العودة بعد — عند حلوله يعود الدكان مفتوحاً تلقائياً بلا
+ * تدخل من المالك (تاريخ العودة إلزامي عند التفعيل).
+ */
+export function isShopTemporarilyClosed(
+  s: Pick<Shop, "temp_closed" | "closed_until">,
+  now: number = Date.now(),
+): boolean {
+  if (!s.temp_closed) return false;
+  if (!s.closed_until) return true;
+  const until = Date.parse(s.closed_until);
+  return Number.isNaN(until) || until > now;
+}
+
+/**
+ * صيغة العدد العربية (D8): 1 مفرد («ساعة»)، 2 مثنى مجرور («ساعتين» —
+ * بعد «بعد/قبل» يأتي المثنى مجروراً)، 3–10 جمع قلة («ساعات»)، 11+
+ * مفرد («ساعة»: «بعد 15 ساعة» صحيح). تُستخدم في تسميات الانتظار والقِدَم.
+ */
+export function arabicPlural(n: number, singular: string, dual: string, few: string): string {
+  if (n === 1) return singular;
+  if (n === 2) return dual;
+  if (n >= 3 && n <= 10) return few;
+  return singular;
+}
+
+/** نص الإغلاق المؤقت الظاهر للمشترين (الرسالة + تاريخ العودة إن وُجد). */
+export function tempClosedLabel(s: Pick<Shop, "closed_message" | "closed_until">): string {
+  const raw = (s.closed_message ?? "").trim();
+  // رسالة قديمة أطول من الحد تُقصّ عند العرض حتى لا تشوّه صفحة الدكان (D5).
+  const msg =
+    raw.length > CLOSED_MESSAGE_MAX_LENGTH
+      ? `${raw.slice(0, CLOSED_MESSAGE_MAX_LENGTH - 1)}…`
+      : raw;
+  const ret = s.closed_until ? ` — يعود ${s.closed_until.slice(0, 10)}` : "";
+  return msg ? `مغلق مؤقتاً: ${msg}${ret}` : `مغلق مؤقتاً${ret}`;
+}
+
+/** الحد الأقصى لطول رسالة الإغلاق المؤقت — مثل الإعلان (D5). */
+export const CLOSED_MESSAGE_MAX_LENGTH = 140;
+
+/** هل رسالة الإغلاق المؤقت صالحة: حتى 140 حرفاً. */
+export function isValidClosedMessage(text: string): boolean {
+  return text.trim().length <= CLOSED_MESSAGE_MAX_LENGTH;
+}
+
+/** نطاقات معروفة تُرفض في الإعلان حتى بلا بروتوكول (D5). */
+const KNOWN_LINK_DOMAINS = [
+  "wa.me", "t.me", "telegram.me", "facebook.com", "fb.com", "instagram.com",
+  "youtube.com", "youtu.be", "tiktok.com", "x.com", "twitter.com",
+  "snapchat.com", "threads.net", "goo.gl", "bit.ly", "tinyurl.com",
+  "maps.app.goo.gl",
+];
+
+/**
+ * هل إعلان الدكان صالح: سطر واحد قصير (≤140 حرفاً) بلا روابط.
+ * القاعدة (D5): يُرفض أي رابط ببروتوكول (https?://) أو بـ www. أو
+ * بنطاق معروف (wa.me / t.me / facebook.com …) أو بأي نطاق بلا بروتوكول
+ * (كلمة لاتينية/رقمية فيها نقطة متبوعة بلاحقة، مثل example.com/shop)؛
+ * وتُرفض الأسطر المتعددة. نص عربي عادي — حتى بنقطة في آخره — مقبول.
+ */
+export function isValidAnnouncement(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 140) return false;
+  if (/[\r\n]/.test(t)) return false;
+  if (/https?:\/\/|www\./i.test(t)) return false;
+  const lower = t.toLowerCase();
+  if (KNOWN_LINK_DOMAINS.some((d) => lower.includes(d))) return false;
+  if (/[a-z0-9-]+\.[a-z]{2,}(\/\S*)?/i.test(t)) return false;
+  return true;
 }
 export function hoursLabel(s: Pick<Shop, "open_time" | "close_time">) {
   return `${s.open_time.slice(0, 5)} - ${s.close_time.slice(0, 5)}`;
@@ -192,15 +276,35 @@ export function sortOffers(offers: Offer[], by: "price" | "distance" | "newest",
   return copy;
 }
 
-/** عروض بنفس اسم المنتج حرفياً (بعد قصّ المسافات)، الأرخص أولاً — أساس مقارنة السعر داخل صفحة المنتج. */
+/**
+ * تطبيع اسم منتج للمقارنة — تطبيع عربي لا «حساسية حالة» (العربية بلا
+ * حالة أحرف أصلاً): الألف بأشكالها (أ/إ/آ/ٱ) ← ا، ؤ ← و، ئ ← ي،
+ * حذف التشكيل والتطويل، دمج المسافات، وخفض حالة الأحرف اللاتينية.
+ * لا يُطبَّع ة ← ه: «مكتبة» و«مكتبه» معنيان مختلفان.
+ */
+export function normalizeProductName(name: string): string {
+  return name
+    .trim()
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .replace(/[\u064B-\u0652\u0670]/g, "")
+    .replace(/ـ/g, "")
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("ar");
+}
+
+/** عروض بنفس اسم المنتج (بعد التطبيع — بلا حساسية لحالة الأحرف، والسلوك العربي محفوظ)، الأرخص أولاً — أساس مقارنة السعر داخل صفحة المنتج. */
 export function sameNameOffers(offers: Offer[], name: string): Offer[] {
-  const n = name.trim();
-  return offers.filter((o) => o.name.trim() === n).sort((a, b) => a.price_syp - b.price_syp);
+  const n = normalizeProductName(name);
+  return offers.filter((o) => normalizeProductName(o.name) === n).sort((a, b) => a.price_syp - b.price_syp);
 }
 export function cheapestId(offers: Offer[]) {
+  // الأرخص من المتوفر فقط؛ إن نفد الكل فلا «أرخص» — شارة على منتج
+  // نافد تضلّل المشتري (D7). كان الاحتياط يعيد الأرخص من الكل.
   const inStock = offers.filter((o) => o.stock > 0);
-  const list = inStock.length ? inStock : offers;
-  return list.reduce<Offer | null>((m, o) => (!m || o.price_syp < m.price_syp ? o : m), null)?.id;
+  if (!inStock.length) return undefined;
+  return inStock.reduce<Offer | null>((m, o) => (!m || o.price_syp < m.price_syp ? o : m), null)?.id;
 }
 export function nearestId(offers: Offer[], from: [number, number]) {
   let best: { id: string; d: number } | null = null;
@@ -225,6 +329,249 @@ export function intlPhone(phone: string) {
 export function whatsappLink(phone: string, product: string, unit: string, qty = 2) {
   const msg = `مرحباً، أريد ${qty} ${unit} ${product}، سآتي بعد قليل لأستلمها وأدفع نقداً.`;
   return `https://wa.me/${intlPhone(phone)}?text=${encodeURIComponent(msg)}`;
+}
+
+/**
+ * رسالة حجز للاستلام (81): المنتج والكمية ووقت الاستلام، مع تذكير أن
+ * الدفع نقد عند الاستلام فقط. يرسلها المشتري عبر واتساب؛ تأكيد المالك
+ * يأتي في المحادثة نفسها، والحالة تُسجَّل في جدول bookings (103).
+ * الكمية تُطهَّر هنا (D3): غير الرقمية أو ≤0 تصير 1 — لا تصل واتساب
+ * كمية 0 أو سالبة أبداً. حد المخزون يُفرض حيث يُعرف (bookingQtyError
+ * في صفحة المنتج وإعادة الحجز) لأن هذه الدالة لا تعرف المخزون.
+ */
+export function bookingLink(
+  phone: string,
+  product: string,
+  unit: string,
+  qty: number,
+  pickupTime: string,
+): string {
+  const q = Number.isFinite(qty) && qty > 0 ? qty : 1;
+  const msg = `مرحباً، أريد حجز ${q} ${unit} ${product} للاستلام ${pickupTime}، وسأدفع نقداً عند الاستلام. هل الحجز مؤكد؟`;
+  return `https://wa.me/${intlPhone(phone)}?text=${encodeURIComponent(msg)}`;
+}
+
+/**
+ * تحقق من كمية الحجز (D3): أكبر من صفر، وبحد المخزون حيث يُعرف.
+ * يرجع رسالة خطأ عربية أو null. الكمية العشرية مسموحة (كيلو).
+ */
+export function bookingQtyError(qty: number, stock: number | null, unit?: string): string | null {
+  if (!Number.isFinite(qty) || qty <= 0) return "أدخل كمية أكبر من صفر";
+  if (stock != null && qty > stock)
+    return `الكمية المتوفرة ${stock}${unit ? ` ${unit}` : ""} فقط — عدّل الكمية`;
+  return null;
+}
+
+/**
+ * هل إعادة الحجز مسموحة الآن (D2)؟ يرجع رسالة خطأ عربية أو null.
+ * يفحص الوجود ثم الإغلاق المؤقت ثم النفاد ثم الكمية — قبل فتح واتساب.
+ */
+export function rebookError(
+  offer: { stock: number } | null | undefined,
+  shop: Pick<Shop, "temp_closed" | "closed_until" | "closed_message"> | null | undefined,
+  qty: number,
+): string | null {
+  if (!offer || !shop) return "تعذّر إعادة الحجز — المنتج أو الدكان غير متاح حالياً";
+  if (offer.stock <= 0) return "المنتج نافد حالياً — أُزيل من الحجز، اطلب تنبيهاً عند عودته من صفحته";
+  if (isShopTemporarilyClosed(shop)) return `${tempClosedLabel(shop)} — لا يمكن إعادة الحجز الآن`;
+  if (!Number.isFinite(qty) || qty <= 0) return "كمية هذا الحجز غير صالحة — أعد الحجز من صفحة المنتج";
+  if (qty > offer.stock)
+    return `الكمية المحجوزة (${qty}) أكبر من المتوفر حالياً (${offer.stock}) — عدّل الكمية من صفحة المنتج`;
+  return null;
+}
+
+/** خيارات وقت الاستلام المعروضة في نموذج الحجز (نصوص عربية جاهزة للرسالة). */
+export const PICKUP_TIME_OPTIONS = [
+  "اليوم بعد ساعة",
+  "اليوم بعد ساعتين",
+  "اليوم قبل المغرب",
+  "غداً صباحاً",
+  "غداً ظهراً",
+] as const;
+
+/* ---------- وقت الاستلام الحقيقي (D1) ---------- */
+
+/** أجزاء التاريخ/الوقت في توقيت القرية (Asia/Damascus) للحظة معطاة. */
+function damascusParts(at: number): { year: number; month: number; day: number; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Damascus",
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(new Date(at));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour") % 24, minute: get("minute") };
+}
+
+/** إزاحة توقيت دمشق عن UTC بالمللي ثانية عند لحظة معطاة. */
+function damascusOffsetMs(at: number): number {
+  const p = damascusParts(at);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  return asUtc - Math.floor(at / 60000) * 60000;
+}
+
+/**
+ * يحوّل ساعة حائط في دمشق (سنة/شهر/يوم/ساعة/دقيقة) إلى طابع زمني.
+ * يُقارب الإزاحة ثم يصححها بالتكرار (تقارب بعد 2–3 دورات).
+ */
+function damascusWallToMs(year: number, month: number, day: number, hour: number, minute: number): number {
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute);
+  let guess = wallAsUtc - 2 * 3600_000; // تقدير أولي (+2 شتاءً)
+  for (let i = 0; i < 3; i++) guess = wallAsUtc - damascusOffsetMs(guess);
+  return guess;
+}
+
+/**
+ * يحوّل تسمية وقت استلام عربية إلى طابع زمني حقيقي (D1).
+ * «بعد ساعة/ساعتين» من اللحظة المعطاة؛ «قبل المغرب» = اليوم 18:00
+ * بتوقيت دمشق (تقريب ثابت لغروب الشمس في القرية — يتراوح فعلياً
+ * بين ~17:00 شتاءً و~19:30 صيفاً، والتذكير نافذته ساعتان فيغطي
+ * الفرق)؛ «غداً صباحاً/ظهراً» = 09:00 / 12:00 بتوقيت دمشق.
+ * يرجع null لتسمية غير معروفة.
+ */
+export function pickupTimeToMs(label: string, now: number = Date.now()): number | null {
+  if (label === "اليوم بعد ساعة") return now + 3600_000;
+  if (label === "اليوم بعد ساعتين") return now + 2 * 3600_000;
+  const p = damascusParts(now);
+  if (label === "اليوم قبل المغرب") return damascusWallToMs(p.year, p.month, p.day, 18, 0);
+  // غداً: Date.UTC يدوّر الشهر/السنة تلقائياً عند تجاوز آخر الشهر.
+  const t = new Date(Date.UTC(p.year, p.month - 1, p.day + 1));
+  if (label === "غداً صباحاً")
+    return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 9, 0);
+  if (label === "غداً ظهراً")
+    return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 12, 0);
+  return null;
+}
+
+/* ---------- تاريخ الانتهاء (109) ---------- */
+
+/**
+ * يحلّل تاريخ YYYY-MM-DD بصرامة (D4): اليوم يجب أن يوجد فعلاً في
+ * الشهر/السنة — «2026-02-30» مرفوض لأن Date.parse يدوّره إلى 2 مارس.
+ * يرجع مللي ثانية UTC (كما يعيد Date.parse للتاريخ الصحيح) أو null.
+ */
+export function parseStrictDateYYYYMMDD(text: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const t = Date.UTC(y, mo - 1, d);
+  const back = new Date(t);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
+  return t;
+}
+
+/** هل انتهى المنتج؟ بعد التاريخ لا يُعرض للبيع أبداً (يُخفى من قوائم المشترين). */
+export function isProductExpired(p: { expiry_date?: string | null }, now: number = Date.now()): boolean {
+  if (!p.expiry_date) return false;
+  const t = parseStrictDateYYYYMMDD(p.expiry_date);
+  if (t == null) return false;
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  return t < today.getTime();
+}
+
+/** هل قارب المنتج على الانتهاء (خلال 7 أيام ولم ينتهِ بعد)؟ شارة تحذير. */
+export function isExpiringSoon(p: { expiry_date?: string | null }, now: number = Date.now()): boolean {
+  if (!p.expiry_date || isProductExpired(p, now)) return false;
+  const t = parseStrictDateYYYYMMDD(p.expiry_date);
+  if (t == null) return false;
+  return t - now <= 7 * 24 * 3600_000;
+}
+
+/** هل تاريخ الانتهاء صالح (YYYY-MM-DD حقيقي وليس في الماضي)؟ */
+export function isValidExpiryDate(text: string, now: number = Date.now()): boolean {
+  const t = parseStrictDateYYYYMMDD(text);
+  if (t == null) return false;
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  return t >= today.getTime();
+}
+
+/* ---------- النسخة المحفوظة دون اتصال (92) ---------- */
+
+export type CachedOffers = { at: number; offers: Offer[] };
+export type CachedShops = { at: number; shops: Shop[] };
+
+const CACHE_OFFERS_KEY = "abu-jrin-cache-offers";
+const CACHE_SHOPS_KEY = "abu-jrin-cache-shops";
+
+/** ختم زمني عربي لقِدَم النسخة المحفوظة («محفوظة قبل 3 ساعات»). */
+export function cacheAgeLabel(at: number, now: number = Date.now()): string {
+  const mins = Math.max(0, Math.round((now - at) / 60000));
+  if (mins < 1) return "محفوظة الآن";
+  if (mins < 60) return `محفوظة قبل ${mins} ${arabicPlural(mins, "دقيقة", "دقيقتين", "دقائق")}`;
+  const h = Math.round(mins / 60);
+  if (h < 24) return `محفوظة قبل ${h} ${arabicPlural(h, "ساعة", "ساعتين", "ساعات")}`;
+  const d = Math.round(h / 24);
+  return `محفوظة قبل ${d} ${arabicPlural(d, "يوم", "يومين", "أيام")}`;
+}
+
+export function saveOffersCache(offers: Offer[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    // الصور لا تُخزَّن دون اتصال — نص وأسعار فقط (تتكامل مع 105).
+    const slim = offers.map((o) => ({ ...o, photoSrc: null as string | null }));
+    localStorage.setItem(CACHE_OFFERS_KEY, JSON.stringify({ at: Date.now(), offers: slim }));
+  } catch {
+    // تجاهل بصمت.
+  }
+}
+export function loadOffersCache(): CachedOffers | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(CACHE_OFFERS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedOffers;
+    return Array.isArray(parsed.offers) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+export function saveShopsCache(shops: Shop[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(CACHE_SHOPS_KEY, JSON.stringify({ at: Date.now(), shops }));
+  } catch {
+    // تجاهل بصمت.
+  }
+}
+export function loadShopsCache(): CachedShops | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(CACHE_SHOPS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedShops;
+    return Array.isArray(parsed.shops) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- إحصائيات المالك (111 — 3 أرقام فقط) ---------- */
+
+export type ProductEventKind = "view" | "save" | "contact";
+
+/**
+ * يسجّل حدثاً واحداً في جدول product_events (المشاهدات/الحفظ/ضغطات
+ * التواصل) — فشل صامت دائماً: لا شبكة أو لا جدول بعدُ لا يكسر التطبيق.
+ * المشاهدة تُسجَّل مرة واحدة لكل منتج في الجلسة (الحارس في الصفحة).
+ */
+export async function recordProductEvent(
+  productId: string,
+  shopId: string,
+  kind: ProductEventKind,
+): Promise<void> {
+  try {
+    await supabase.from("product_events").insert({ product_id: productId, shop_id: shopId, kind });
+  } catch {
+    // صامت — الإحصائيات ميزة ثانوية لا تستحق إزعاج المشتري.
+  }
 }
 /**
  * رابط دعوة جار عبر واتساب: دعوة عامة لفتح دكان في السوق أو تحميل التطبيق.
@@ -267,7 +614,12 @@ export function escapeLike(text: string): string {
  * الفاصلة العربية ، لا تُمسّ — ليست فاصلة ASCII فلا تؤثر في التحليل.
  */
 export function searchOrFilter(q: string): string {
+  // استعلام فارغ: لا مرشّح نصي أبداً — القائمة العادية بلا فلتر.
+  // السابق كان يعيد %...% كمطابق شامل (%%) وهو سلوك مضلل إن شدّدت
+  // دلالات البحث يوماً؛ والمستدعي (fetchOffers) يتخطى .or() أصلاً
+  // عند فراغ الاستعلام، فهذه السلسلة الفارغة حارس إضافي.
   const cleaned = q.trim().replace(/[,()]/g, " ");
+  if (!cleaned.trim()) return "";
   const pattern = `%${escapeLike(cleaned)}%`;
   return `name.ilike.${pattern},description.ilike.${pattern},shop.name.ilike.${pattern}`;
 }
@@ -316,6 +668,39 @@ function readProductRenews(): Record<string, number> {
 export function canRenewProduct(productId: string, now: number = Date.now()): boolean {
   const last = readProductRenews()[productId];
   return typeof last !== "number" || now - last >= RENEW_INTERVAL_MS;
+}
+
+/**
+ * حد التجديد من الخادم نفسه (متابعة v1.5.8 رقم 2): المنتج يحمل updated_at،
+ * فإن كان آخر تحديث قبل أقل من 24 ساعة فالتجديد مرفوض — بلا اعتماد على
+ * localStorage وحده. localStorage يبقى طبقة إضافية (يعمل حتى قبل أن
+ * يصل updated_at الطازج إلى العميل). يرجع null إن كان التجديد مسموحاً،
+ * وإلا وقت إتاحة التجديد مجدداً بالمللي ثانية.
+ */
+export function renewServerBlockedUntil(
+  product: { updated_at?: string | null },
+  now: number = Date.now(),
+): number | null {
+  const t = Date.parse(product.updated_at ?? "");
+  if (Number.isNaN(t)) return null;
+  const next = t + RENEW_INTERVAL_MS;
+  return next > now ? next : null;
+}
+
+/** نص عربي صادق لموعد إتاحة التجديد مجدداً («بعد 5 ساعات» / «غداً في 09:00»). */
+export function renewWaitLabel(nextAtMs: number, now: number = Date.now()): string {
+  const diffH = (nextAtMs - now) / 36e5;
+  if (diffH <= 0) return "الآن";
+  if (diffH < 1) {
+    const m = Math.max(1, Math.round((nextAtMs - now) / 60000));
+    return `بعد ${m} ${arabicPlural(m, "دقيقة", "دقيقتين", "دقائق")}`;
+  }
+  if (diffH < 24) {
+    const h = Math.round(diffH);
+    return `بعد ${h} ${arabicPlural(h, "ساعة", "ساعتين", "ساعات")}`;
+  }
+  const d = new Date(nextAtMs);
+  return `غداً في ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** سجّل تجديد المنتج الآن — يُستدعى بعد نجاح التجديد على الخادم فقط. */
@@ -367,16 +752,23 @@ export async function fetchOffers(filter: { q?: string | undefined; category?: s
   let query = supabase.from("products").select("*, shop:shops!inner(*)").eq("visible", true);
   // البحث يطابق اسم المنتج أو وصفه أو اسم الدكان،
   // ومحارف LIKE الخاصة في العبارة مهرّبة فلا تعمل كبدائل.
+  // استعلام فارغ = قائمة عادية بلا فلتر نصي (searchOrFilter("") فارغة).
   if (filter.q?.trim()) query = query.or(searchOrFilter(filter.q));
   if (filter.category) query = query.eq("category", filter.category);
   const { data, error } = await query;
   if (error) throw error;
-  return withPhotoUrls(data as unknown as Offer[]);
+  const offers = (await withPhotoUrls(data as unknown as Offer[]))
+    // منتج منتهٍ لا يُعرض للبيع أبداً (109) — المالك ما زال يراه في «دكاني».
+    .filter((o) => !isProductExpired(o));
+  saveOffersCache(offers);
+  return offers;
 }
 export async function fetchShops() {
   const { data, error } = await supabase.from("shops").select("*").eq("status", "approved").order("name");
   if (error) throw error;
-  return data as Shop[];
+  const shops = data as Shop[];
+  saveShopsCache(shops);
+  return shops;
 }
 
 export async function fetchShop(id: string) {
@@ -387,7 +779,8 @@ export async function fetchShop(id: string) {
 export async function fetchShopProducts(shopId: string) {
   const { data, error } = await supabase.from("products").select("*").eq("shop_id", shopId).eq("visible", true).order("name");
   if (error) throw error;
-  return withPhotoUrls(data as Product[]);
+  const products = (await withPhotoUrls(data as Product[])).filter((p) => !isProductExpired(p));
+  return products;
 }
 export async function fetchProduct(id: string) {
   const { data, error } = await supabase.from("products").select("*, shop:shops!inner(*)").eq("id", id).maybeSingle();
