@@ -44,6 +44,7 @@ export type Database = {
           unit: string
           updated_at: string
           visible: boolean
+          is_available: boolean
         }
         ComputedFields: never
         Insert: {
@@ -62,6 +63,7 @@ export type Database = {
           unit?: string
           updated_at?: string
           visible?: boolean
+          is_available?: boolean
         }
         Update: {
           category?: string
@@ -79,6 +81,7 @@ export type Database = {
           unit?: string
           updated_at?: string
           visible?: boolean
+          is_available?: boolean
         }
         Relationships: [
           {
