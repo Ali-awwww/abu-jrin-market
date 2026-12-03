@@ -80,6 +80,15 @@ describe("local-first features (v1.5.9)", () => {
     expect(checkRestocked({ id: "p-9", name: "بطاطا", stock: 5 })).toBe(false);
   });
 
+  it("waitlist does NOT notify when the flag is off, even with stock — and notifies when the flag reopens", () => {
+    expect(toggleWaitlistProduct("p-9")).toBe(true);
+    expect(checkRestocked({ id: "p-9", name: "بطاطا", stock: 5, is_available: false })).toBe(false);
+    expect(loadNotifications()).toHaveLength(0);
+    expect(loadWaitlistProductIds()).toEqual(["p-9"]);
+    expect(checkRestocked({ id: "p-9", name: "بطاطا", stock: 5, is_available: true })).toBe(true);
+    expect(loadNotifications()[0]!.kind).toBe("restocked");
+  });
+
   it("notifications do not duplicate the same title within 24 hours", () => {
     addNotification({ kind: "new-product", title: "منتجات جديدة في دكان أبو أحمد", body: "x" });
     addNotification({ kind: "new-product", title: "منتجات جديدة في دكان أبو أحمد", body: "x" });
@@ -721,5 +730,186 @@ describe("v1.5.10 O1: optimistic query-data updates for setStatus / reschedule",
     expect(restored.pickupAt).toBe(1000);
     expect(restored.status).toBe("confirmed");
     expect(loadBookings()).toEqual(prevLocal);
+  });
+});
+
+describe("v1.5.11 C (116): orphan rescheduled / status-changed locally before first merge", () => {
+  const base = {
+    productId: "p-1",
+    productName: "بطاطا",
+    shopId: "s-1",
+    shopName: "دكان أبو أحمد",
+    qty: 2,
+    unit: "كغ",
+    pickupTime: "اليوم بعد ساعتين",
+    status: "pending" as const,
+  };
+  // صف خادم موجود فعلاً لليتيم: الإدخال الأول نجح وضاع الرد (التعريف
+  // الدقيق للباحث — البند 116): الصف يحمل client_key والوقت القديم.
+  const existingRow = (status = "confirmed") => ({
+    id: "srv-orphan",
+    status,
+    pickup_time: "اليوم بعد ساعتين",
+    pickup_at: null,
+    client_key: "PLACEHOLDER",
+    product_id: "p-1",
+    shop_id: "s-1",
+    buyer_id: "buyer-1",
+    qty: 2,
+  });
+
+  function saveLegacyBooking(): void {
+    const b = saveBooking({ ...base });
+    persistBookings(
+      loadBookings().map((x) => {
+        if (x.id !== b.id) return x;
+        const copy = { ...x };
+        delete copy.clientKey;
+        return copy;
+      }),
+    );
+  }
+
+  it("RED-1: rescheduled orphan WITH an existing server row — merge stamps it but must NOT overwrite the new local time (or the pending status) with the old server values", () => {
+    const orphan = saveBooking({ ...base });
+    // إعادة جدولة محلية بلا اتصال قبل أول دمج (الصفحة لا تحدّث
+    // الخادم بلا serverId — bookings.tsx:237).
+    persistBookings(applyLocalReschedule(loadBookings(), orphan.id, "غداً صباحاً", 2000));
+    expect(loadBookings()[0]!.pickupTime).toBe("غداً صباحاً");
+    const row = { ...existingRow(), client_key: orphan.clientKey ?? orphan.id };
+    const merged = mergeServerBookingStatuses(loadBookings(), [row], "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-orphan");
+    // الوقت الجديد محلياً أحدث من صف الخادم — يجب أن يبقى.
+    expect(merged[0]!.pickupTime).toBe("غداً صباحاً");
+    expect(merged[0]!.pickupAt).toBe(2000);
+    // إعادة الجدولة أبطلت التأكيد — الحالة تبقى pending لا confirmed.
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("RED-2: orphan marked picked_up locally — merge stamps it but must NOT revert the status to the server row's confirmed", () => {
+    const orphan = saveBooking({ ...base });
+    // المشتري علّم «تم الاستلام» محلياً (بلا serverId فلا تحديث خادم).
+    persistBookings(applyLocalStatus(loadBookings(), orphan.id, "picked_up"));
+    expect(loadBookings()[0]!.status).toBe("picked_up");
+    const row = { ...existingRow(), client_key: orphan.clientKey ?? orphan.id };
+    const merged = mergeServerBookingStatuses(loadBookings(), [row], "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-orphan");
+    expect(merged[0]!.status).toBe("picked_up");
+  });
+
+  it("RED-3: legacy orphan (no clientKey) rescheduled locally — merge must still find its NULL-key row via the pre-reschedule time", () => {
+    saveLegacyBooking();
+    const legacy = loadBookings()[0]!;
+    persistBookings(applyLocalReschedule(loadBookings(), legacy.id, "غداً صباحاً", 2000));
+    expect(loadBookings()[0]!.pickupTime).toBe("غداً صباحاً");
+    const merged = mergeServerBookingStatuses(
+      loadBookings(),
+      [
+        { id: "srv-legacy", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+      ],
+      "buyer-1",
+    );
+    expect(merged[0]!.serverId).toBe("srv-legacy");
+    expect(merged[0]!.pickupTime).toBe("غداً صباحاً");
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("applyLocalReschedule records the pre-reschedule time on the FIRST reschedule of an orphan only", () => {
+    const orphan = saveBooking({ ...base });
+    const once = applyLocalReschedule(loadBookings(), orphan.id, "غداً صباحاً", 2000);
+    expect(once[0]!.originalPickupTime).toBe("اليوم بعد ساعتين");
+    expect(once[0]!.pickupTime).toBe("غداً صباحاً");
+    // إعادة جدولة ثانية بلا اتصال: العلامة تبقى الوقت الأصلي لا الوسيط.
+    const twice = applyLocalReschedule(once, orphan.id, "غداً ظهراً", 3000);
+    expect(twice[0]!.originalPickupTime).toBe("اليوم بعد ساعتين");
+    expect(twice[0]!.pickupTime).toBe("غداً ظهراً");
+    // نفس الوقت مجدداً: لا علامة جديدة ولا تغيير.
+    const same = applyLocalReschedule(loadBookings(), orphan.id, "اليوم بعد ساعتين", 1000);
+    expect(same[0]!.originalPickupTime).toBeUndefined();
+    // حجز مختوم (له serverId): الصفحة تحدّث الخادم مباشرة فلا علامة.
+    const stamped = saveBooking({ ...base, serverId: "srv-1" });
+    const stampedRescheduled = applyLocalReschedule(loadBookings(), stamped.id, "غداً صباحاً", 2000);
+    expect(stampedRescheduled.find((b) => b.id === stamped.id)!.originalPickupTime).toBeUndefined();
+  });
+
+  it("applyLocalStatus marks a status change on an orphan as unsynced, and never on a stamped booking", () => {
+    const orphan = saveBooking({ ...base });
+    const changed = applyLocalStatus(loadBookings(), orphan.id, "picked_up");
+    expect(changed[0]!.statusUnsynced).toBe(true);
+    const stamped = saveBooking({ ...base, serverId: "srv-1", status: "confirmed" as const });
+    const stampedChanged = applyLocalStatus(loadBookings(), stamped.id, "picked_up");
+    expect(stampedChanged.find((b) => b.id === stamped.id)!.statusUnsynced).toBeUndefined();
+    // إعادة جدولة حجز مختوم تمسح أي علامة قديمة (التغيير يذهب للخادم الآن).
+    const withMarker = loadBookings().map((b) =>
+      b.id === stamped.id ? { ...b, statusUnsynced: true as const, originalPickupTime: "اليوم بعد ساعتين" } : b,
+    );
+    const cleared = applyLocalReschedule(withMarker, stamped.id, "غداً صباحاً", 2000);
+    const row = cleared.find((b) => b.id === stamped.id)!;
+    expect(row.statusUnsynced).toBeUndefined();
+    expect(row.originalPickupTime).toBeUndefined();
+  });
+
+  it("guard intact: without any local change, merge still adopts the server time and status", () => {
+    const orphan = saveBooking({ ...base });
+    const row = { ...existingRow(), client_key: orphan.clientKey ?? orphan.id };
+    const merged = mergeServerBookingStatuses(loadBookings(), [row], "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-orphan");
+    expect(merged[0]!.status).toBe("confirmed");
+    expect(merged[0]!.pickupTime).toBe("اليوم بعد ساعتين");
+  });
+
+  it("guard intact: a server row already carrying the NEW time wins — the marker only guards the stale pre-reschedule row", () => {
+    const orphan = saveBooking({ ...base });
+    persistBookings(applyLocalReschedule(loadBookings(), orphan.id, "غداً صباحاً", 2000));
+    // الخادم لحق بالموعد الجديد أصلاً (دفع سابق ناجح) والمالك أكده.
+    const row = {
+      id: "srv-orphan",
+      status: "confirmed",
+      pickup_time: "غداً صباحاً",
+      pickup_at: new Date(2000).toISOString(),
+      client_key: orphan.clientKey ?? orphan.id,
+    };
+    const merged = mergeServerBookingStatuses(loadBookings(), [row], "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-orphan");
+    expect(merged[0]!.pickupTime).toBe("غداً صباحاً");
+    expect(merged[0]!.status).toBe("confirmed");
+  });
+
+  it("ambiguity preserved: one NULL-key row matches the current time and another the original time — no match", () => {
+    saveLegacyBooking();
+    const legacy = loadBookings()[0]!;
+    persistBookings(applyLocalReschedule(loadBookings(), legacy.id, "غداً صباحاً", 2000));
+    const row = { status: "confirmed", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 } as const;
+    const merged = mergeServerBookingStatuses(
+      loadBookings(),
+      [
+        { id: "srv-new-time", ...row, pickup_time: "غداً صباحاً" },
+        { id: "srv-old-time", ...row, pickup_time: "اليوم بعد ساعتين" },
+      ],
+      "buyer-1",
+    );
+    expect(merged[0]!.serverId).toBeUndefined();
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("page flow: reschedule → merge → retry creates NO second row (the stamped orphan is not retried)", async () => {
+    saveLegacyBooking();
+    const legacy = loadBookings()[0]!;
+    persistBookings(applyLocalReschedule(loadBookings(), legacy.id, "غداً صباحاً", 2000));
+    const serverRows = [
+      { id: "srv-legacy", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+    ];
+    const merged = mergeServerBookingStatuses(loadBookings(), serverRows, "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-legacy");
+    let calls = 0;
+    const insert = async () => {
+      calls++;
+      return { serverId: "srv-duplicate" };
+    };
+    const retried = await retryOrphanBookings(merged, "buyer-1", insert);
+    expect(retried.retried).toBe(0);
+    expect(calls).toBe(0);
+    expect(retried.list[0]!.serverId).toBe("srv-legacy");
+    expect(retried.list[0]!.pickupTime).toBe("غداً صباحاً");
   });
 });
