@@ -9,7 +9,7 @@ import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, isValidTimeHHMM, markProductRenewed, renewProduct, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, isValidExpiryDate, isValidTimeHHMM, markProductRenewed, renewProduct, renewServerBlockedUntil, renewWaitLabel, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -107,8 +107,8 @@ function RegisterShop({ userId }: { userId: string }) {
   );
 }
 
-type Draft = { id?: string; name: string; category: string; description: string; unit: string; price_syp: string; price_usd: string; stock: string; photo_url: string | null };
-const empty: Draft = { name: "", category: "خضار", description: "", unit: "كغ", price_syp: "", price_usd: "", stock: "", photo_url: null };
+type Draft = { id?: string; name: string; category: string; description: string; unit: string; price_syp: string; price_usd: string; stock: string; photo_url: string | null; condition: string; expiry_date: string; prevPriceSyp?: number };
+const empty: Draft = { name: "", category: "خضار", description: "", unit: "كغ", price_syp: "", price_usd: "", stock: "", photo_url: null, condition: "new", expiry_date: "" };
 
 /**
  * يبدّل ظهور منتج ويُظهر خطأً عربياً عند الفشل بدل التحديث الصامت
@@ -122,10 +122,14 @@ export async function toggleProductVisibility(p: Product, onDone: () => void): P
 
 /**
  * جدّد منتجاً (مرة واحدة كل 24 ساعة): يلمس updated_at فيرفع المنتج إلى
- * أعلى قائمة «وصل حديثاً». الحد يُفرض محلياً (localStorage) لكل منتج؛
- * فشل الخادم لا يسجّل تجديداً فتبقى المحاولة متاحة.
+ * أعلى قائمة «وصل حديثاً». الحد يُفرض من الخادم نفسه أولاً (updated_at
+ * قبل أقل من 24 ساعة يرفض مع موعد الإتاحة — متابعة v1.5.8 رقم 2)،
+ * وlocalStorage طبقة إضافية؛ فشل الخادم لا يسجّل تجديداً فتبقى المحاولة متاحة.
  */
 export async function renewProductForOwner(p: Product, onDone: () => void): Promise<void> {
+  const blockedUntil = renewServerBlockedUntil(p);
+  if (blockedUntil != null)
+    return void toast.error(`جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً ${renewWaitLabel(blockedUntil)}`);
   if (!canRenewProduct(p.id)) return void toast.error("جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً غداً");
   const res = await renewProduct(p);
   if (!res.ok) return void toast.error("تعذّر تجديد المنتج");
@@ -156,13 +160,20 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
     await renewProductForOwner(p, refresh);
   }
   function startEdit(p: Product) {
-    setDraft({ id: p.id, name: p.name, category: p.category, description: p.description ?? "", unit: p.unit, price_syp: String(p.price_syp), price_usd: String(p.price_usd), stock: String(p.stock), photo_url: p.photo_url });
+    setDraft({ id: p.id, name: p.name, category: p.category, description: p.description ?? "", unit: p.unit, price_syp: String(p.price_syp), price_usd: String(p.price_usd), stock: String(p.stock), photo_url: p.photo_url, condition: p.condition ?? "new", expiry_date: p.expiry_date ?? "", prevPriceSyp: p.price_syp });
   }
 
   return (
     <main className="space-y-4 px-4 pt-6">
       <h1 className="text-2xl font-extrabold">🏪 {shop.name}</h1>
+      {isShopTemporarilyClosed(shop) && shop.closed_until && Date.parse(shop.closed_until) - Date.now() < 24 * 3600_000 && (
+        <p className="rounded-2xl border border-accent bg-card p-3 text-center text-lg font-bold">⏰ دكانك مغلق مؤقتاً ويعود {shop.closed_until.slice(0, 10)} — تذكير هادئ قبل العودة بيوم.</p>
+      )}
       <HoursForm shop={shop} userId={userId} />
+      <ShopStatusForm shop={shop} userId={userId} />
+      <ShopStats shopId={shop.id} products={products.data ?? []} />
+      <ShopBookings shopId={shop.id} />
+      <ShopWaitlist shopId={shop.id} products={products.data ?? []} />
       {!draft && (
         <Button size="xl" className="w-full" onClick={() => setDraft(empty)}><Plus /> إضافة منتج</Button>
       )}
@@ -175,10 +186,17 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
               <div className="min-w-0 flex-1">
                 <p className="text-lg font-bold">{p.name} {!p.visible && <span className="text-sm">(مخفي)</span>}</p>
                 {p.description ? <p className="text-sm text-muted-foreground">{p.description}</p> : null}
-                <p className="text-base">{formatSyp(p.price_syp)} · {formatUsd(p.price_usd)} / {p.unit}</p>
-                <p className="text-sm text-muted-foreground">الكمية: {p.stock}</p>
+                <p className="text-base">
+                  {p.old_price_syp != null && p.old_price_syp > p.price_syp && (
+                    <span className="me-2 text-sm text-muted-foreground line-through">{formatSyp(p.old_price_syp)}</span>
+                  )}
+                  {formatSyp(p.price_syp)} · {formatUsd(p.price_usd)} / {p.unit}
+                </p>
+                <p className="text-sm text-muted-foreground">الكمية: {p.stock}{p.condition === "used" ? " · مستعمل" : ""}{p.expiry_date ? ` · ينتهي ${p.expiry_date}` : ""}</p>
+                {p.expiry_date && isExpiringSoon(p) && <p className="text-sm font-bold text-destructive">⏳ قارب على الانتهاء — خفّض سعره بدل رميه</p>}
+                {p.expiry_date && isProductExpired(p) && <p className="text-sm font-bold text-destructive">منتهٍ — مخفي عن المشترين حتى تحدّثه</p>}
               </div>
-              <Button variant="outline" size="icon" className="size-12" aria-label="جدّد" title="جدّد المنتج — مرة في اليوم، يرفعه إلى أعلى «وصل حديثاً»" disabled={!canRenewProduct(p.id)} onClick={() => renew(p)}>
+              <Button variant="outline" size="icon" className="size-12" aria-label="جدّد" title={renewServerBlockedUntil(p) != null ? `يمكنك تجديده مجدداً ${renewWaitLabel(renewServerBlockedUntil(p)!)}` : "جدّد المنتج — مرة في اليوم، يرفعه إلى أعلى «وصل حديثاً»"} disabled={!canRenewProduct(p.id) || renewServerBlockedUntil(p) != null} onClick={() => renew(p)}>
                 <RefreshCw />
               </Button>
               <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => startEdit(p)}>
@@ -276,7 +294,7 @@ function HoursForm({ shop, userId }: { shop: Shop; userId: string }) {
  * السعر بالدولار اختياري (فارغ = 0) لأن التطبيق لا يملك سعر صرف لحسابه من الليرة،
  * وإن كُتب فيجب أن يكون رقماً غير سالب. لا يُقارب أي قيمة بصمت إلى 0.
  */
-export function validateProductDraft(d: Pick<Draft, "price_syp" | "price_usd" | "stock">): string | null {
+export function validateProductDraft(d: Pick<Draft, "price_syp" | "price_usd" | "stock" | "expiry_date">): string | null {
   const syp = Number(d.price_syp);
   if (d.price_syp.trim() === "" || Number.isNaN(syp)) return "أدخل السعر بالليرة رقماً صحيحاً";
   if (syp < 0) return "السعر بالليرة لا يمكن أن يكون سالباً";
@@ -288,6 +306,8 @@ export function validateProductDraft(d: Pick<Draft, "price_syp" | "price_usd" | 
   const stock = Number(d.stock);
   if (d.stock.trim() === "" || Number.isNaN(stock)) return "أدخل الكمية المتوفرة رقماً صحيحاً";
   if (stock < 0) return "الكمية لا يمكن أن تكون سالبة";
+  if (d.expiry_date.trim() !== "" && !isValidExpiryDate(d.expiry_date.trim()))
+    return "أدخل تاريخ انتهاء صحيحاً (YYYY-MM-DD) وليس في الماضي";
   return null;
 }
 
@@ -315,22 +335,34 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       // الأسعار والكمية تحقق منها validateProductDraft أعلاه، فلا حاجة لـ || 0 الصامت.
       price_syp: Number(d.price_syp), price_usd: d.price_usd.trim() === "" ? 0 : Number(d.price_usd), stock: Number(d.stock),
       photo_url, updated_at: new Date().toISOString(),
+      condition: d.condition,
+      expiry_date: d.expiry_date.trim() || null,
+      // السعر قبل الخصم (93): لا حقل حرّ أبداً — يُؤخذ من السجل السابق
+      // فقط: عند تعديل منتج وتخفيض سعره يُحفظ السعر القديم تلقائياً،
+      // وعند رفع السعر أو تساويه يُمسح. سعر قديم مختلق يدمّر ثقة السوق.
+      old_price_syp: d.id && d.prevPriceSyp != null && Number(d.price_syp) < d.prevPriceSyp ? d.prevPriceSyp : null,
     };
-    const saveRow = (withDescription: boolean) => {
-      const { description: _omit, ...rest } = row; const payload = withDescription ? row : rest;
+    // عمود description موجود في المخطط الحي (تهجير 0006 في المستودع
+    // والـjournal + types.ts المولَّد من الحي) — لا مسار احتياط له بعد
+    // الآن (البند 78). أما الأعمدة الجديدة (condition/expiry_date/
+    // old_price_syp من تهجير 0008) فتُحفظ مع احتياط مؤقت واحد: إن لم
+    // تُطبَّق حياً بعد يُعاد الحفظ بدونها مع تنبيه صادق.
+    const saveRow = (withNewColumns: boolean) => {
+      const { condition: _c, expiry_date: _e, old_price_syp: _o, ...rest } = row;
+      const payload = withNewColumns ? row : rest;
       return d.id
         ? supabase.from("products").update(payload).eq("id", d.id)
         : supabase.from("products").insert({ ...payload, shop_id: shopId });
     };
     let res = await saveRow(true);
-    let savedWithoutDescription = false;
-    if (res.error && res.error.message.includes("description")) {
+    let savedWithoutNewColumns = false;
+    if (res.error && /condition|expiry_date|old_price_syp/.test(res.error.message)) {
       res = await saveRow(false);
-      savedWithoutDescription = true;
+      savedWithoutNewColumns = true;
     }
     setBusy(false);
     if (res.error) return void toast.error("تعذر الحفظ");
-    toast.success(savedWithoutDescription ? "تم الحفظ، لكن وصف المنتج يحتاج إضافة عمود description في قاعدة البيانات" : "تم الحفظ");
+    toast.success(savedWithoutNewColumns ? "تم الحفظ، لكن الحقول الجديدة (الحالة/الانتهاء/السعر القديم) تحتاج تطبيق الترحيل في قاعدة البيانات" : "تم الحفظ");
     onDone();
   }
 
@@ -352,7 +384,21 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
         <label className="text-lg font-bold">السعر بالليرة<input className={fieldCls} inputMode="decimal" value={d.price_syp} onChange={set("price_syp")} required /></label>
         <label className="text-lg font-bold">السعر بالدولار (اختياري)<input className={fieldCls} inputMode="decimal" value={d.price_usd} onChange={set("price_usd")} /></label>
       </div>
+      {d.id && d.prevPriceSyp != null && Number(d.price_syp) < d.prevPriceSyp && (
+        <p className="text-base text-muted-foreground">عند الحفظ سيظهر السعر القديم {formatSyp(d.prevPriceSyp)} مشطوباً بجانب السعر الجديد — يُؤخذ من سعرك السابق تلقائياً.</p>
+      )}
       <label className="block text-lg font-bold">الكمية المتوفرة<input className={fieldCls} inputMode="decimal" value={d.stock} onChange={set("stock")} required /></label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-lg font-bold">الحالة
+          <select className={fieldCls} value={d.condition} onChange={set("condition")}>
+            <option value="new">جديد</option>
+            <option value="used">مستعمل</option>
+          </select>
+        </label>
+        <label className="text-lg font-bold">تاريخ انتهاء الصلاحية (اختياري — للمواد الغذائية)
+          <input type="date" className={fieldCls} value={d.expiry_date} onChange={set("expiry_date")} />
+        </label>
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <label className="flex h-14 cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input text-lg font-bold">
           <Camera className="size-5" /> الكاميرا
@@ -369,5 +415,229 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
         <Button size="xl" type="button" variant="outline" onClick={onDone}>إلغاء</Button>
       </div>
     </form>
+  );
+}
+
+/* ---------- الإغلاق المؤقت + لوحة الإعلانات (101 + 102) ---------- */
+
+import { isValidAnnouncement, tempClosedLabel, CLOSED_MESSAGE_MAX_LENGTH, isValidClosedMessage } from "@/lib/market";
+import { BOOKING_STATUS_LABEL, type BookingStatus } from "@/lib/local";
+
+/**
+ * وضع «مغلق مؤقتاً» + سطر الإعلان — للمالك فقط. تاريخ العودة إلزامي
+ * عند التفعيل، وعند حلوله يعود الدكان مفتوحاً تلقائياً (isShopTemporarilyClosed).
+ * الإعلان سطر واحد ≤140 حرفاً بلا روابط، يُستبدل لا يتراكم.
+ * الأعمدة من تهجير 0007؛ قبل تطبيقه حياً يفشل الحفظ برسالة صادقة.
+ */
+function ShopStatusForm({ shop, userId }: { shop: Shop; userId: string }) {
+  const qc = useQueryClient();
+  const [tempClosed, setTempClosed] = useState(!!shop.temp_closed);
+  const [message, setMessage] = useState(shop.closed_message ?? "");
+  const [until, setUntil] = useState(shop.closed_until?.slice(0, 10) ?? "");
+  const [announcement, setAnnouncement] = useState(shop.announcement ?? "");
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (tempClosed && !until) return void toast.error("حدد تاريخ العودة — إلزامي عند الإغلاق المؤقت");
+    if (tempClosed && until && Date.parse(until) < Date.now() - 24 * 3600_000)
+      return void toast.error("تاريخ العودة في الماضي — حدد تاريخاً قادماً");
+    // رسالة الإغلاق حتى 140 حرفاً مثل الإعلان (D5) — رفض صادق،
+    // والحقل نفسه يمنع الكتابة فوق الحد (maxLength أدناه).
+    if (tempClosed && !isValidClosedMessage(message))
+      return void toast.error(`رسالة الإغلاق حتى ${CLOSED_MESSAGE_MAX_LENGTH} حرفاً — اختصرها`);
+    if (announcement.trim() && !isValidAnnouncement(announcement))
+      return void toast.error("الإعلان سطر واحد حتى 140 حرفاً وبلا روابط");
+    setBusy(true);
+    const { error } = await supabase
+      .from("shops")
+      .update({
+        temp_closed: tempClosed,
+        closed_message: tempClosed ? message.trim() || null : null,
+        closed_until: tempClosed ? until || null : null,
+        announcement: announcement.trim() || null,
+      })
+      .eq("id", shop.id)
+      .eq("owner_id", userId);
+    setBusy(false);
+    if (error) {
+      if (/temp_closed|closed_message|closed_until|announcement/.test(error.message))
+        return void toast.error("هذه الحقول تحتاج تطبيق الترحيل في قاعدة البيانات أولاً");
+      return void toast.error("تعذّر الحفظ");
+    }
+    toast.success("تم الحفظ");
+    qc.invalidateQueries({ queryKey: ["my-shop"] });
+    qc.invalidateQueries({ queryKey: ["shops"] });
+    qc.invalidateQueries({ queryKey: ["shop", shop.id] });
+  }
+
+  return (
+    <form onSubmit={save} className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">⏸️ الإغلاق المؤقت ولوحة الإعلانات</h2>
+      {shop.temp_closed && <p className="text-base font-bold text-destructive">{tempClosedLabel(shop)}</p>}
+      <label className="flex items-center gap-2 text-lg font-bold">
+        <input type="checkbox" className="size-6" checked={tempClosed} onChange={(e) => setTempClosed(e.target.checked)} />
+        دكاني مغلق مؤقتاً
+      </label>
+      {tempClosed && (
+        <>
+          <input className={fieldCls} placeholder="رسالة قصيرة، مثل: مسافر — أعود يوم الأحد" maxLength={CLOSED_MESSAGE_MAX_LENGTH} value={message} onChange={(e) => setMessage(e.target.value)} />
+          <p className="text-sm text-muted-foreground">{message.length}/{CLOSED_MESSAGE_MAX_LENGTH} — حتى {CLOSED_MESSAGE_MAX_LENGTH} حرفاً.</p>
+          <label className="block text-lg font-bold">تاريخ العودة (إلزامي)
+            <input type="date" className={fieldCls} value={until} onChange={(e) => setUntil(e.target.value)} required />
+          </label>
+          <p className="text-base text-muted-foreground">أثناء الإغلاق تتوقف أزرار الحجز والتواصل عن دكانك، وتبقى صفحته ظاهرة مع رسالتك. عند حلول تاريخ العودة يعود مفتوحاً تلقائياً.</p>
+        </>
+      )}
+      <label className="block text-lg font-bold">لوحة الإعلانات — سطر واحد يظهر أعلى صفحة دكانك (يُستبدل لا يتراكم)
+        <input className={fieldCls} placeholder="مثل: وصل خبز طازج اليوم" maxLength={140} value={announcement} onChange={(e) => setAnnouncement(e.target.value)} />
+      </label>
+      <p className="text-sm text-muted-foreground">{announcement.length}/140 — بلا روابط.</p>
+      <Button size="xl" className="w-full" disabled={busy}>حفظ</Button>
+    </form>
+  );
+}
+
+/* ---------- إحصائيات المالك (111 — 3 أرقام فقط) ---------- */
+
+type ShopStatRow = { product_id: string; kind: string };
+
+/** 3 أرقام لكل منتج (مشاهدات/حفظ/ضغطات تواصل) للمالك وحده، بلا رسوم ولا أسماء. */
+function ShopStats({ shopId, products }: { shopId: string; products: Product[] }) {
+  const stats = useQuery({
+    queryKey: ["shop-stats", shopId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("product_events").select("product_id, kind").eq("shop_id", shopId);
+      if (error) throw error;
+      return (data ?? []) as ShopStatRow[];
+    },
+  });
+  if (stats.isError) return null;
+  const counts = new Map<string, { view: number; save: number; contact: number }>();
+  for (const r of stats.data ?? []) {
+    const c = counts.get(r.product_id) ?? { view: 0, save: 0, contact: 0 };
+    if (r.kind === "view") c.view++;
+    else if (r.kind === "save") c.save++;
+    else if (r.kind === "contact") c.contact++;
+    counts.set(r.product_id, c);
+  }
+  const rows = products.filter((p) => counts.has(p.id));
+  return (
+    <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">📊 إحصائيات دكانك</h2>
+      <p className="text-base text-muted-foreground">أرقام مجمّعة لك وحدك — بلا أسماء من شاهد أو حفظ.</p>
+      {stats.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
+      {!stats.isLoading && rows.length === 0 && <p className="text-muted-foreground">لا إحصائيات بعد — تُسجَّل عند مشاهدة منتجاتك أو حفظها أو الضغط للتواصل.</p>}
+      <ul className="space-y-1">
+        {rows.map((p) => {
+          const c = counts.get(p.id)!;
+          return (
+            <li key={p.id} className="flex items-center justify-between gap-2 text-base">
+              <span className="font-bold">{p.name}</span>
+              <span className="text-muted-foreground">👁️ {c.view} · ❤️ {c.save} · 📞 {c.contact}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/* ---------- حجوزات الدكان — طرف المالك (103) ---------- */
+
+type BookingRow = {
+  id: string;
+  product_name: string;
+  qty: number;
+  unit: string;
+  pickup_time: string;
+  status: BookingStatus;
+  created_at: string;
+};
+
+function ShopBookings({ shopId }: { shopId: string }) {
+  const qc = useQueryClient();
+  const bookings = useQuery({
+    queryKey: ["shop-bookings", shopId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("bookings")
+        .select("id, product_name, qty, unit, pickup_time, status, created_at")
+        .eq("shop_id", shopId)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as BookingRow[];
+    },
+  });
+  if (bookings.isError) return null;
+  async function setStatus(id: string, status: BookingStatus) {
+    const { error } = await supabase.from("bookings").update({ status }).eq("id", id);
+    if (error) return void toast.error("تعذّر تحديث الحالة");
+    toast.success(`الحجز الآن: ${BOOKING_STATUS_LABEL[status]}`);
+    qc.invalidateQueries({ queryKey: ["shop-bookings"] });
+  }
+  const list = bookings.data ?? [];
+  return (
+    <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">📋 حجوزات دكانك</h2>
+      <p className="text-base text-muted-foreground">أكّد الحجز في واتساب أولاً ثم حدّث حالته هنا — يراها المشتري في «حجوزاتي».</p>
+      {bookings.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
+      {!bookings.isLoading && list.length === 0 && <p className="text-muted-foreground">لا حجوزات بعد.</p>}
+      <ul className="space-y-2">
+        {list.map((b) => (
+          <li key={b.id} className="space-y-2 rounded-xl border border-border p-3">
+            <p className="text-lg font-bold">{b.qty} {b.unit} {b.product_name} — {b.pickup_time}</p>
+            <p className="text-base text-muted-foreground">الحالة: {BOOKING_STATUS_LABEL[b.status]}</p>
+            <div className="flex flex-wrap gap-2">
+              {b.status === "pending" && (
+                <Button size="sm" onClick={() => setStatus(b.id, "confirmed")}>✓ تأكيد</Button>
+              )}
+              {b.status === "confirmed" && (
+                <>
+                  <Button size="sm" onClick={() => setStatus(b.id, "picked_up")}>تم الاستلام</Button>
+                  <Button size="sm" variant="outline" onClick={() => setStatus(b.id, "no_show")}>لم يحضر</Button>
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/* ---------- قائمة انتظار عودة التوفر — طرف المالك (100) ---------- */
+
+function ShopWaitlist({ shopId, products }: { shopId: string; products: Product[] }) {
+  const waitlist = useQuery({
+    queryKey: ["shop-waitlist", shopId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("product_waitlist")
+        .select("product_id")
+        .eq("shop_id", shopId);
+      if (error) throw error;
+      return (data ?? []) as { product_id: string }[];
+    },
+  });
+  if (waitlist.isError) return null;
+  const counts = new Map<string, number>();
+  for (const r of waitlist.data ?? []) counts.set(r.product_id, (counts.get(r.product_id) ?? 0) + 1);
+  const rows = products.filter((p) => (counts.get(p.id) ?? 0) > 0);
+  if (!waitlist.isLoading && rows.length === 0) return null;
+  return (
+    <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">🔔 قائمة انتظار عودة التوفر</h2>
+      <p className="text-base text-muted-foreground">عدد المنتظرين لكل منتج نافد — بلا أسماء ولا هواتف؛ رتّب إعادة طلبك بالأكثر انتظاراً.</p>
+      {waitlist.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
+      <ul className="space-y-1">
+        {rows.map((p) => (
+          <li key={p.id} className="flex items-center justify-between gap-2 text-base">
+            <span className="font-bold">{p.name}</span>
+            <span className="text-muted-foreground">ينتظره {counts.get(p.id)} من أهل القرية</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
