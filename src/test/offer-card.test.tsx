@@ -96,3 +96,33 @@ describe("OfferCard tel: link", () => {
     expect(screen.queryByText(/منتهٍ/)).toBeNull();
   });
 });
+
+describe("OfferCard availability (79 + 117)", () => {
+  it("117: an out-of-stock offer (stock 0) hides the call/WhatsApp buttons and is marked out of stock", () => {
+    render(<OfferCard offer={{ ...offer("0944000001"), stock: 0 }} distance={null} />);
+    expect(screen.getByText(/نافد/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /اتصل بالدكان/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
+    // المفضلة والاتجاهات تبقيان — المخفي هو التواصل والحجز فقط.
+    expect(screen.getByRole("button", { name: /احفظ في المفضلة/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /الاتجاهات إلى الدكان/ })).toBeInTheDocument();
+  });
+
+  it("117: a product flagged unavailable (is_available false) with stock hides the buttons too", () => {
+    render(
+      <OfferCard offer={{ ...offer("0944000001"), stock: 5, is_available: false }} distance={null} />,
+    );
+    expect(screen.getByText(/نافد/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /اتصل بالدكان/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
+  });
+
+  it("an available offer still shows both contact buttons and no out-of-stock mark", () => {
+    render(
+      <OfferCard offer={{ ...offer("0944000001"), stock: 5, is_available: true }} distance={null} />,
+    );
+    expect(screen.getByRole("link", { name: /اتصل بالدكان/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /احجز عبر واتساب/ })).toBeInTheDocument();
+    expect(screen.queryByText(/نافد/)).toBeNull();
+  });
+});
