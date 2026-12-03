@@ -93,6 +93,7 @@ export type Database = {
       bookings: {
         Row: {
           buyer_id: string | null
+          client_key: string | null
           created_at: string
           id: string
           pickup_at: string | null
@@ -107,6 +108,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           buyer_id?: string | null
+          client_key?: string | null
           created_at?: string
           id?: string
           pickup_at?: string | null
@@ -120,6 +122,7 @@ export type Database = {
         }
         Update: {
           buyer_id?: string | null
+          client_key?: string | null
           created_at?: string
           id?: string
           pickup_at?: string | null
