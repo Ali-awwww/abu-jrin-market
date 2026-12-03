@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
-  PICKUP_TIME_OPTIONS, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
+  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
 } from "@/lib/market";
 import {
   checkRestocked, isFavoriteProduct, isOnWaitlist, loadBookings, saveBooking, toggleFavoriteProduct, toggleWaitlistProduct,
@@ -150,31 +150,42 @@ function ProductPage() {
       status: "pending",
     });
     // تسجيل الحجز على الخادم (103) ليراه المالك في «دكاني»؛
-    // فشله لا يمنع رسالة واتساب — الحجز المحلي محفوظ.
+    // فشله لا يمنع رسالة واتساب — الحجز المحلي محفوظ، وتُعاد
+    // محاولة إدخاله عند فتح «حجوزاتي» (S2) بمفتاح عدم التكرار
+    // client_key فلا يتكرر الصف إن كان الإدخال الأول نجح فعلاً.
+    // (S2 — عيب صامت من v1.5.9: إدخال الضيف كان يستخدم .select("id")
+    // وسياسة القراءة لا تغطي صفوف الضيوف، فـ RETURNING يُسقط الإدخال
+    // كله بخرق RLS ولا يُنشأ الصف أبداً — والخطأ كان يُتجاهل بصمت.
+    // الضيف يُدخل الآن بلا select ويُعلَّم synced؛ المسجَّل يحتفظ
+    // بـ select ليُختم serverId.)
     void (async () => {
-      const { data } = await supabase
-        .from("bookings")
-        .insert({
-          product_id: p.id,
-          shop_id: p.shop_id,
-          buyer_id: user?.id ?? null,
-          product_name: p.name,
-          qty: n,
-          unit: p.unit,
-          pickup_time: pickup,
-          pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null,
-          status: "pending",
-        })
-        .select("id")
-        .maybeSingle();
-      if (data?.id) {
-        const all = loadBookings().map((x) => (x.id === local.id ? { ...x, serverId: data.id as string } : x));
+      const row = {
+        product_id: p.id,
+        shop_id: p.shop_id,
+        buyer_id: user?.id ?? null,
+        product_name: p.name,
+        qty: n,
+        unit: p.unit,
+        pickup_time: pickup,
+        pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null,
+        status: "pending",
+        client_key: local.clientKey ?? local.id,
+      };
+      const mark = (patch: Partial<typeof local>) => {
+        const all = loadBookings().map((x) => (x.id === local.id ? { ...x, ...patch } : x));
         try {
           localStorage.setItem("abu-jrin-bookings", JSON.stringify(all));
         } catch {
           // تجاهل.
         }
+      };
+      if (user) {
+        const { data } = await supabase.from("bookings").insert(row).select("id").maybeSingle();
+        if (data?.id) mark({ serverId: data.id as string });
+        return;
       }
+      const { error } = await supabase.from("bookings").insert(row);
+      if (!error) mark({ serverSynced: true });
     })();
     window.open(bookingLink(p.shop.phone, p.name, p.unit, n, pickup), "_blank", "noopener");
     toast.success("تم حفظ الحجز في «حجوزاتي» — أرسل رسالة واتساب ليؤكده صاحب الدكان");
@@ -214,11 +225,11 @@ function ProductPage() {
           <p className="text-base text-muted-foreground">احجز الكمية ووقت الاستلام، وأرسلها واتساب لصاحب الدكان ليؤكدها. الدفع نقداً عند الاستلام فقط.</p>
           <div className="grid grid-cols-2 gap-2">
             <label className="text-lg font-bold">الكمية
-              <input className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-3 text-lg" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} />
+              <input className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-3 text-lg" inputMode="decimal" max={MAX_BOOKING_QTY} value={qty} onChange={(e) => setQty(e.target.value)} />
             </label>
             <label className="text-lg font-bold">وقت الاستلام
               <select className="mt-1 w-full rounded-xl border border-input bg-background px-3 py-3 text-lg" value={pickup} onChange={(e) => setPickup(e.target.value)}>
-                {PICKUP_TIME_OPTIONS.map((t) => <option key={t}>{t}</option>)}
+                {availablePickupOptions().map((t) => <option key={t}>{t}</option>)}
               </select>
             </label>
           </div>
