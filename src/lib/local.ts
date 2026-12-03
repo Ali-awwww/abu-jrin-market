@@ -332,6 +332,48 @@ export function updateBookingStatus(id: string, status: BookingStatus): void {
   );
 }
 
+/** صف حجز كما يرجع من جدول bookings على الخادم (B1). */
+export type ServerBookingRow = {
+  id: string;
+  status: string;
+  pickup_time: string | null;
+  pickup_at: string | null;
+};
+
+const VALID_BOOKING_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "picked_up", "no_show"];
+
+function isBookingStatus(value: string): value is BookingStatus {
+  return (VALID_BOOKING_STATUSES as readonly string[]).includes(value);
+}
+
+/**
+ * B1: يدمج حالات/أوقات حجوزات الخادم في القائمة المحلية للمشتري.
+ * نقي: لا يكتب في localStorage ولا يغيّر المدخلات.
+ * - المطابقة بـ serverId فقط؛ صف خادم بلا حجز محلي لا ينشئ حجزاً وهمياً،
+ *   وحجز بلا serverId (مشترٍ ضيف) يبقى محلياً كما هو.
+ * - الحالة تُستبدل فقط إن كانت إحدى القيم الأربع الصالحة؛ قيمة مجهولة
+ *   تُتجاهل (فلا تُخزَّن حالة زائفة أبداً — L13 لهذا المسار).
+ * - وقت الاستلام يُستبدل من الخادم عند وجوده (pickup_at بصيغة ISO
+ *   تُحوَّل إلى طابع مللي ثانية)؛ وإن لم يكن عند الخادم وقت، تبقى
+ *   التسمية/الطابع المحليان.
+ */
+export function mergeServerBookingStatuses(list: LocalBooking[], rows: ServerBookingRow[]): LocalBooking[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return list.map((b) => {
+    if (!b.serverId) return b;
+    const row = byId.get(b.serverId);
+    if (!row) return b;
+    const next = { ...b };
+    if (isBookingStatus(row.status)) next.status = row.status;
+    if (row.pickup_time) next.pickupTime = row.pickup_time;
+    if (row.pickup_at) {
+      const t = Date.parse(row.pickup_at);
+      if (!Number.isNaN(t)) next.pickupAt = t;
+    }
+    return next;
+  });
+}
+
 /**
  * وقت الاستلام الحقيقي بالمللي ثانية (D1): الطابع المخزّن أولاً،
  * ثم استنتاج التسمية العربية من تاريخ الإنشاء (حجوزات قديمة بلا
@@ -348,9 +390,14 @@ export function resolvePickupTime(
   return Number.isNaN(t) ? null : t;
 }
 
-/** حجوزات لم يحن موعد استلامها بعد وقريب (خلال ساعتين) — للتذكير الهادئ. */
-export function upcomingBookingReminders(now: number = Date.now()): LocalBooking[] {
-  return loadBookings().filter((b) => {
+/**
+ * حجوزات لم يحن موعد استلامها بعد وقريب (خلال ساعتين) — للتذكير الهادئ.
+ * بلا قائمة تُقرأ النسخة المحلية؛ وتمرّر صفحة «حجوزاتي» القائمة المدموجة
+ * (S1) فيتوقف التذكير عن حجز علّمه المالك «تم الاستلام» أو «لم يحضر»،
+ * ويتبع وقت الاستلام المحدَّث من الخادم.
+ */
+export function upcomingBookingReminders(now: number = Date.now(), list: LocalBooking[] = loadBookings()): LocalBooking[] {
+  return list.filter((b) => {
     if (b.status !== "confirmed" && b.status !== "pending") return false;
     const t = resolvePickupTime(b);
     return t != null && t > now && t - now <= 2 * 3600_000;
