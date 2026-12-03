@@ -176,15 +176,15 @@ export function formatDistance(km: number | null) {
 }
 
 /** ملي ثانية آخر تحديث للمنتج، أو 0 إن لم يُعرف — فيُعامل كالأقدم. */
-function updatedAtMs(o: { updated_at?: string | null }): number {  
-    const t = Date.parse(o.updated_at ?? "");
-    return Number.isNaN(t) ? 0 : t;
+function updatedAtMs(o: { updated_at?: string | null }): number {
+  const t = Date.parse(o.updated_at ?? "");
+  return Number.isNaN(t) ? 0 : t;
 }
 
 export function sortOffers(offers: Offer[], by: "price" | "distance" | "newest", from: [number, number]) {
   const copy = [...offers];
   if (by === "price") copy.sort((a, b) => a.price_syp - b.price_syp);
-    // «الأحدث»: الأحدث تحديثاً أولاً. updated_at هو الطابع الزمني المتاح
+  // «الأحدث»: الأحدث تحديثاً أولاً. updated_at هو الطابع الزمني المتاح
   // (لا created_at في products)؛ أي تعديل للمنتج يعيد رفعه إلى الأعلى،
   // وهذا سلوك مقصود — زر «جدّد منتجي» يستخدمه عمداً.
   else if (by === "newest") copy.sort((a, b) => updatedAtMs(b) - updatedAtMs(a));
@@ -194,8 +194,8 @@ export function sortOffers(offers: Offer[], by: "price" | "distance" | "newest",
 
 /** عروض بنفس اسم المنتج حرفياً (بعد قصّ المسافات)، الأرخص أولاً — أساس مقارنة السعر داخل صفحة المنتج. */
 export function sameNameOffers(offers: Offer[], name: string): Offer[] {
-    const n = name.trim();
-    return offers.filter((o) => o.name.trim() === n).sort((a, b) => a.price_syp - b.price_syp);
+  const n = name.trim();
+  return offers.filter((o) => o.name.trim() === n).sort((a, b) => a.price_syp - b.price_syp);
 }
 export function cheapestId(offers: Offer[]) {
   const inStock = offers.filter((o) => o.stock > 0);
@@ -228,12 +228,12 @@ export function whatsappLink(phone: string, product: string, unit: string, qty =
 }
 /**
  * رابط دعوة جار عبر واتساب: دعوة عامة لفتح دكان في السوق أو تحميل التطبيق.
-  * رابط ثابت بلا مكافآت ولا تتبّع ولا بيانات شخصية — نص قصير فقط.
-   */
+ * رابط ثابت بلا مكافآت ولا تتبّع ولا بيانات شخصية — نص قصير فقط.
+ */
 export function inviteNeighbourLink(): string {
-    const msg =
-        "سوق قرية أبو جرين: قارن أسعار دكاكين القرية واحجز عبر واتساب واستلم من الدكان بنفسك. افتح دكانك فيه أو حمّل التطبيق: https://apps-showcase.pages.dev";
-    return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  const msg =
+    "سوق قرية أبو جرين: قارن أسعار دكاكين القرية واحجز عبر واتساب واستلم من الدكان بنفسك. افتح دكانك فيه أو حمّل التطبيق: https://apps-showcase.pages.dev";
+  return `https://wa.me/?text=${encodeURIComponent(msg)}`;
 }
 export function directionsLink(s: Shop) {
   return s.lat != null && s.lng != null
@@ -262,10 +262,10 @@ export function escapeLike(text: string): string {
 /**
  * مرشّح OR للبحث في المنتجات: يطابق اسم المنتج أو وصفه أو اسم دكانه.
  * يُمرَّر كما هو إلى ‎.or()‎ في Supabase/PostgREST.
-  * الفاصلة والقوسان محارف بنيوية في مرشّح or في PostgREST (الفاصلة فاصل
-   * بين المرشّحات)؛ استبدالها بمسافة قبل التهرب حتى لا يُفسّر البحث خطأً.
-    * الفاصلة العربية ، لا تُمسّ — ليست فاصلة ASCII فلا تؤثر في التحليل.
-    */
+ * الفاصلة والقوسان محارف بنيوية في مرشّح or في PostgREST (الفاصلة فاصل
+ * بين المرشّحات)؛ استبدالها بمسافة قبل التهرب حتى لا يُفسَّر البحث خطأً.
+ * الفاصلة العربية ، لا تُمسّ — ليست فاصلة ASCII فلا تؤثر في التحليل.
+ */
 export function searchOrFilter(q: string): string {
   const cleaned = q.trim().replace(/[,()]/g, " ");
   const pattern = `%${escapeLike(cleaned)}%`;
@@ -285,56 +285,56 @@ export async function withPhotoUrls<T extends { photo_url: string | null }>(item
 
 /**
  * جدّد منتجاً: يلمس updated_at إلى الآن فيرفع المنتج إلى أعلى قائمة «الأحدث».
-  * النطاق: صف المنتج داخل دكانه (.eq("id").eq("shop_id")) مثل setProductVisible؛
-  * سياسة RLS تفرض الملكية أيضاً على الخادم.
-  * تحديث updated_at صراحةً ممارسة قائمة أصلاً — حفظ المنتج من نموذج التعديل
-  * يكتب updated_at في كل حفظ — فهو يمر عبر سياسة التحديث نفسها.
+ * النطاق: صف المنتج داخل دكانه (.eq("id").eq("shop_id")) مثل setProductVisible؛
+ * سياسة RLS تفرض الملكية أيضاً على الخادم.
+ * تحديث updated_at صراحةً ممارسة قائمة أصلاً — حفظ المنتج من نموذج التعديل
+ * يكتب updated_at في كل حفظ — فهو يمر عبر سياسة التحديث نفسها.
  */
 export async function renewProduct(p: { id: string; shop_id: string }): Promise<{ ok: boolean; error?: string }> {
-    const { error } = await supabase
-        .from("products")
-      .update({ updated_at: new Date().toISOString() })
-      .eq("id", p.id)
-      .eq("shop_id", p.shop_id);
-    if (error) return { ok: false, error: error.message };
-    return { ok: true };
+  const { error } = await supabase
+    .from("products")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", p.id)
+    .eq("shop_id", p.shop_id);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 }
 
 const PRODUCT_RENEW_KEY = "abu-jrin-product-renewed";
 const RENEW_INTERVAL_MS = 24 * 3600_000;
 
 function readProductRenews(): Record<string, number> {
-    try {
-          if (typeof localStorage === "undefined") return {};
-          return (JSON.parse(localStorage.getItem(PRODUCT_RENEW_KEY) ?? "{}") ?? {}) as Record<string, number>;
-    } catch {
-          return {};
-    }
+  try {
+    if (typeof localStorage === "undefined") return {};
+    return (JSON.parse(localStorage.getItem(PRODUCT_RENEW_KEY) ?? "{}") ?? {}) as Record<string, number>;
+  } catch {
+    return {};
+  }
 }
 
 /** هل يمكن تجديد هذا المنتج الآن؟ التجديد المجاني مرة واحدة كل 24 ساعة لكل منتج. */
 export function canRenewProduct(productId: string, now: number = Date.now()): boolean {
-    const last = readProductRenews()[productId];
-    return typeof last !== "number" || now - last >= RENEW_INTERVAL_MS;
+  const last = readProductRenews()[productId];
+  return typeof last !== "number" || now - last >= RENEW_INTERVAL_MS;
 }
 
 /** سجّل تجديد المنتج الآن — يُستدعى بعد نجاح التجديد على الخادم فقط. */
 export function markProductRenewed(productId: string, now: number = Date.now()): void {
-    try {
-          if (typeof localStorage === "undefined") return;
-          const all = readProductRenews();
-          all[productId] = now;
-          localStorage.setItem(PRODUCT_RENEW_KEY, JSON.stringify(all));
-    } catch {
-          // إن تعذّر التخزين المحلي يبقى الحد غير مفروض على هذا الجهاز؛ الخادم لا يتأثر.
-    }
+  try {
+    if (typeof localStorage === "undefined") return;
+    const all = readProductRenews();
+    all[productId] = now;
+    localStorage.setItem(PRODUCT_RENEW_KEY, JSON.stringify(all));
+  } catch {
+    // إن تعذّر التخزين المحلي يبقى الحد غير مفروض على هذا الجهاز؛ الخادم لا يتأثر.
+  }
 }
 
 /**
  * إظهار/إخفاء منتج في دكان مالكه فقط.
-  * النطاق: صف المنتج داخل دكانه (.eq("id").eq("shop_id"))، مثل deleteProduct؛
-   * سياسة RLS تفرض الملكية أيضاً على الخادم.
-    */
+ * النطاق: صف المنتج داخل دكانه (.eq("id").eq("shop_id"))، مثل deleteProduct؛
+ * سياسة RLS تفرض الملكية أيضاً على الخادم.
+ */
 export async function setProductVisible(p: { id: string; shop_id: string }, visible: boolean): Promise<{ ok: boolean; error?: string }> {
   const { error } = await supabase.from("products").update({ visible }).eq("id", p.id).eq("shop_id", p.shop_id);
   if (error) return { ok: false, error: error.message };
