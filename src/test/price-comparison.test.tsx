@@ -106,4 +106,19 @@ describe("price comparison inside the product page", () => {
     await waitFor(() => expect(screen.queryByText("جارِ تحميل المقارنة...")).not.toBeInTheDocument());
     expect(screen.queryByText(/قارن سعر/)).not.toBeInTheDocument();
   });
+
+  it("filters out-of-stock offers (v1.5.8 follow-up 1): an out-of-stock cheapest never appears", async () => {
+    const current = offer("p-cur", shopA, "بطاطا", 7500);
+    const outOfStockCheapest = { ...offer("p-oos", shopB, "بطاطا", 1000), stock: 0 };
+    const inStock = offer("p-ok", { ...shopA, id: "s-c", name: "دكان أبو سليم" }, "بطاطا", 9000);
+    fetchOffersMock.mockResolvedValue([current, outOfStockCheapest, inStock]);
+    renderComparison("بطاطا", "p-cur");
+    const heading = await screen.findByText("💰 قارن سعر بطاطا في كل الدكاكين");
+    const section = heading.closest("section");
+    expect(section).not.toBeNull();
+    const text = section!.textContent ?? "";
+    expect(text).not.toContain("دكان أم خالد");
+    expect(text).not.toContain("١٬٠٠٠");
+    expect(text).toContain("دكان أبو سليم");
+  });
 });
