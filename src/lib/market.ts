@@ -131,6 +131,10 @@ export type Product = {
   condition?: "new" | "used" | string | null;
   expiry_date?: string | null;
   old_price_syp?: number | null;
+  // v1.5.11 (79): مبدّل التوفر بضغطة واحدة — عمود is_available من
+  // تهجير v1.5.11؛ قبل تطبيقه حياً تكون undefined فيُعامل المنتج
+  // كمتوفر (السلوك القديم: التوفر = الكمية فقط).
+  is_available?: boolean | null;
 };
 export type Offer = Product & { shop: Shop };
 
@@ -304,9 +308,10 @@ export function sameNameOffers(offers: Offer[], name: string): Offer[] {
   return offers.filter((o) => normalizeProductName(o.name) === n).sort((a, b) => a.price_syp - b.price_syp);
 }
 export function cheapestId(offers: Offer[]) {
-  // الأرخص من المتوفر فقط؛ إن نفد الكل فلا «أرخص» — شارة على منتج
-  // نافد تضلّل المشتري (D7). كان الاحتياط يعيد الأرخص من الكل.
-  const inStock = offers.filter((o) => o.stock > 0);
+  // الأرخص من المتوفر فقط (79: مبدّل التوفر + الكمية)؛ إن نفد الكل
+  // فلا «أرخص» — شارة على منتج نافد تضلّل المشتري (D7). كان الاحتياط
+  // يعيد الأرخص من الكل.
+  const inStock = offers.filter(isProductAvailable);
   if (!inStock.length) return undefined;
   return inStock.reduce<Offer | null>((m, o) => (!m || o.price_syp < m.price_syp ? o : m), null)?.id;
 }
@@ -388,7 +393,7 @@ export function bookingQtyError(qty: number, stock: number | null, unit?: string
  * (مصفّى من fetchOffers فلا يصل هنا أصلاً).
  */
 export function rebookError(
-  offer: { stock: number; expiry_date?: string | null } | null | undefined,
+  offer: { stock: number; expiry_date?: string | null; is_available?: boolean | null } | null | undefined,
   shop: Pick<Shop, "temp_closed" | "closed_until" | "closed_message"> | null | undefined,
   qty: number,
   expired = false,
@@ -399,7 +404,7 @@ export function rebookError(
       : "تعذّر إعادة الحجز — المنتج أو الدكان غير متاح حالياً";
   if (isProductExpired(offer))
     return "هذا المنتج منتهي الصلاحية — أُزيل من البيع ولا يمكن إعادة حجزه";
-  if (offer.stock <= 0) return "المنتج نافد حالياً — أُزيل من الحجز، اطلب تنبيهاً عند عودته من صفحته";
+  if (!isProductAvailable(offer)) return "المنتج نافد حالياً — أُزيل من الحجز، اطلب تنبيهاً عند عودته من صفحته";
   if (isShopTemporarilyClosed(shop)) return `${tempClosedLabel(shop)} — لا يمكن إعادة الحجز الآن`;
   if (!Number.isFinite(qty) || qty <= 0) return "كمية هذا الحجز غير صالحة — أعد الحجز من صفحة المنتج";
   if (qty > offer.stock)
@@ -541,6 +546,17 @@ export function isExpiringSoon(p: { expiry_date?: string | null }, now: number =
   const t = parseStrictDateYYYYMMDD(p.expiry_date);
   if (t == null) return false;
   return t - now <= 7 * 24 * 3600_000;
+}
+
+/**
+ * هل المنتج متوفر فعلاً للحجز (79 — v1.5.11)؟ شرطان معاً: مبدّل
+ * التوفر مفتوح (is_available ليس false) والكمية أكبر من صفر.
+ * عمود is_available قبل تهجير v1.5.11 يكون undefined فيُعامل
+ * كمتوفر — فلا ينقلب منتج قديم إلى «نافد» قبل تطبيق التهجير.
+ * إيقاف المبدّل لا يمسّ الكمية أبداً، فإعادته تعيد التوفر كما كان.
+ */
+export function isProductAvailable(p: { stock: number; is_available?: boolean | null }): boolean {
+  return p.is_available !== false && p.stock > 0;
 }
 
 /** هل تاريخ الانتهاء صالح (YYYY-MM-DD حقيقي وليس في الماضي)؟ */
@@ -781,6 +797,19 @@ export function markProductRenewed(productId: string, now: number = Date.now()):
  */
 export async function setProductVisible(p: { id: string; shop_id: string }, visible: boolean): Promise<{ ok: boolean; error?: string }> {
   const { error } = await supabase.from("products").update({ visible }).eq("id", p.id).eq("shop_id", p.shop_id);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+/**
+ * مبدّل توفر المنتج (79 — v1.5.11): متوفر / نافد بضغطة واحدة.
+ * النطاق نفسه كـ setProductVisible (صف المنتج داخل دكانه)، وسياسة
+ * RLS «owner updates products» تفرض الملكية على الخادم. يبدّل
+ * العمود is_available فقط — الكمية لا تُمسّ، فإعادة التوفر تعيد
+ * المنتج كما كان دون إعادة إدخال الكمية.
+ */
+export async function setProductAvailable(p: { id: string; shop_id: string }, available: boolean): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.from("products").update({ is_available: available }).eq("id", p.id).eq("shop_id", p.shop_id);
   if (error) return { ok: false, error: error.message };
   return { ok: true };
 }
