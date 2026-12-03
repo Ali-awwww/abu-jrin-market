@@ -10,7 +10,7 @@
  * الإصدار الحالي للتطبيق — يجب رفعه مع كل إصدار جديد
  * (في package.json وفي سير عمل بناء الأندرويد).
  */
-export const CURRENT_VERSION = "1.5.8";
+export const CURRENT_VERSION = "1.5.9";
 
 /** اسم المستودع كما يظهر في واجهة آخر الإصدارات. */
 export const REPO_NAME = "abu-jrin-market";
