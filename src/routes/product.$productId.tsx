@@ -54,25 +54,25 @@ function ProductPage() {
  * والمنتج الحالي نفسه مستثنًى. عميل فقط، بلا تهجير.
  * لا شيء يُعرض عند الخطأ أو عند عدم وجود دكان آخر يبيع الاسم نفسه.
  */
-export function PriceComparison({ name, currentId}: { name: string; currentId: string}) {
-  const q = useQuery({ queryKey: ["compare", name], queryFn: () => fetchOffers({ q: name})});
+export function PriceComparison({ name, currentId }: { name: string; currentId: string }) {
+  const q = useQuery({ queryKey: ["compare", name], queryFn: () => fetchOffers({ q: name }) });
   if (q.isLoading) return <p className="text-base text-muted-foreground">جارِ تحميل المقارنة...</p>;
-  if (q.isError ||!q.data) return null;
-  const rows = sameNameOffers(q.data, name).filter((o) => o.id!== currentId);
+  if (q.isError || !q.data) return null;
+  const rows = sameNameOffers(q.data, name).filter((o) => o.id !== currentId);
   if (!rows.length) return null;
   return (
     <section className="rounded-2xl border border-border bg-card p-4 shadow-soft">
       <h2 className="mb-3 text-xl font-bold">💰 قارن سعر {name} في كل الدكاكين</h2>
       <ul className="space-y-2">
         {rows.map((o) => (
-        <li key={o.id}>
-          <Link to="/product/$productId" params={{ productId: o.id}} className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2">
-            <span className="text-lg font-bold">🏪 {o.shop.name}</span>
-          <span className="text-lg font-extrabold text-primary">{formatSyp(o.price_syp)}</span>
-          </Link>
-        </li>
-      ))}      
+          <li key={o.id}>
+            <Link to="/product/$productId" params={{ productId: o.id }} className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2">
+              <span className="text-lg font-bold">🏪 {o.shop.name}</span>
+              <span className="text-lg font-extrabold text-primary">{formatSyp(o.price_syp)}</span>
+            </Link>
+          </li>
+        ))}
       </ul>
     </section>
-    );
-      }
+  );
+}
