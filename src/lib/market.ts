@@ -40,7 +40,7 @@ export const PHOTO_REMINDER_SNOOZE_HOURS = 5;
 
 const PHOTO_REMINDER_SNOOZE_KEY = "abu-jrin-photo-reminder-snooze";
 
-/** عمر آخر تحديث للمنتج بالساعات، أو null إن لم يُعرف. */
+/** عمر آخر تحديث للمنتج بالساعات، أو null إن لم يكن معروفاً. */
 export function photoAgeHours(updatedAt: string | undefined | null, now: number = Date.now()): number | null {
   if (!updatedAt) return null;
   const t = new Date(updatedAt).getTime();
