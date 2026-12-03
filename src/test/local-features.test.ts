@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  addNotification, checkFollowedShopNewProducts, checkReopenedShops, checkRestocked,
+  addNotification, applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, checkFollowedShopNewProducts, checkReopenedShops, checkRestocked,
   isComfortableView, isDataSaver, isFavoriteProduct, isFollowingShop, loadBookings,
   loadFollowedShops, loadNotifications, loadOpenAlerts, loadWaitlistProductIds,
-  mergeServerBookingStatuses, resolvePickupTime, saveBooking, setComfortableView, setDataSaver, toggleFavoriteProduct, toggleFollowShop,
+  mergeServerBookingStatuses, orphanBookings, persistBookings, resolvePickupTime, retryOrphanBookings, saveBooking, serverBookingInsertRow, setComfortableView, setDataSaver, toggleFavoriteProduct, toggleFollowShop,
   toggleOpenAlert, toggleWaitlistProduct, unreadNotificationCount, updateBookingStatus,
   upcomingBookingReminders,
 } from "@/lib/local";
@@ -301,5 +301,425 @@ describe("B1 hotfix: server booking statuses merge into the local list", () => {
     ]);
     expect(merged[0]!.status).toBe("confirmed");
     expect(upcomingBookingReminders(now, merged)).toHaveLength(1);
+  });
+});
+
+describe("v1.5.10 S2: orphan bookings (no serverId) are matched and retried without duplicates", () => {
+  const base = {
+    productId: "p-1",
+    productName: "بطاطا",
+    shopId: "s-1",
+    shopName: "دكان أبو أحمد",
+    qty: 2,
+    unit: "كغ",
+    pickupTime: "اليوم بعد ساعتين",
+    status: "pending" as const,
+  };
+
+  it("saveBooking stamps a stable clientKey equal to the local id", () => {
+    const b = saveBooking({ ...base });
+    expect(b.clientKey).toBe(b.id);
+    expect(loadBookings()[0]!.clientKey).toBe(b.id);
+  });
+
+  it("saveBooking rejects quantities above the absolute cap (N4)", () => {
+    expect(() => saveBooking({ ...base, qty: 101 })).toThrow(RangeError);
+    expect(() => saveBooking({ ...base, qty: 100 })).not.toThrow();
+  });
+
+  it("orphan merge: a server row carrying the booking's client_key stamps its serverId", () => {
+    const orphan = saveBooking({ ...base }); // يتيم: بلا serverId
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-orphan", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: orphan.clientKey ?? null },
+    ]);
+    expect(merged[0]!.serverId).toBe("srv-orphan");
+    expect(merged[0]!.status).toBe("confirmed");
+    // الدمج نقي: المحلي نفسه بلا serverId حتى تحفظه الصفحة.
+    expect(loadBookings()[0]!.serverId).toBeUndefined();
+  });
+
+  /**
+   * حجز قديم حقيقي من v1.5.9: مخزّن بلا خاصية clientKey أصلاً
+   * (local.ts القديم لا يعرفها). تمرير clientKey: null إلى
+   * saveBooking لا يصنعه — فـ `??` يستبدل null بالمعرّف — لذا
+   * ننشئ الحجز ثم نحذف الخاصية من المخزّن قبل القراءة.
+   */
+  function saveLegacyBooking(): void {
+    const b = saveBooking({ ...base });
+    persistBookings(
+      loadBookings().map((x) => {
+        if (x.id !== b.id) return x;
+        const copy = { ...x };
+        delete copy.clientKey; // بلا الخاصية أصلاً، كما يخزّنها v1.5.9.
+        return copy;
+      }),
+    );
+  }
+
+  it("orphan merge: a legacy booking without clientKey matches a real v1.5.9 row (client_key NULL) by product + pickup time", () => {
+    // صف واقعي من v1.5.9: إدخاله لا يحوي client_key أبداً فعموده NULL
+    // حتماً — لا صف بـ client_key = id المحلي (الاختبار القديم كان
+    // يصنع صفاً مستحيلاً فيمرّ كذباً).
+    saveLegacyBooking();
+    expect(loadBookings()[0]!.clientKey).toBeUndefined();
+    const merged = mergeServerBookingStatuses(
+      loadBookings(),
+      [
+        { id: "srv-legacy", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+      ],
+      "buyer-1",
+    );
+    expect(merged[0]!.serverId).toBe("srv-legacy");
+    expect(merged[0]!.status).toBe("confirmed");
+  });
+
+  it("orphan merge: a legacy booking does NOT match a NULL-key row with a different pickup time", () => {
+    saveLegacyBooking();
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-other-time", status: "confirmed", pickup_time: "غداً صباحاً", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+    ]);
+    expect(merged[0]!.serverId).toBeUndefined();
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("orphan merge: two matching NULL-key rows are ambiguous — no match, no wrong stamp", () => {
+    saveLegacyBooking();
+    const row = { status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 } as const;
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-a", ...row },
+      { id: "srv-b", ...row },
+    ]);
+    expect(merged[0]!.serverId).toBeUndefined();
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("orphan merge (S2-E): two identical legacy orphans + ONE NULL-key row — only one is stamped, the other stays orphaned and is re-inserted", async () => {
+    // يتيمان قديمان متطابقان تماماً (نفس المنتج والموعد والدكان
+    // والكمية والمشتري، بلا clientKey) وصف خادم واحد يطابقهما:
+    // الصف يُستهلَك بأول يتيم؛ الثاني يبقى يتيماً فتعيد محاولته
+    // إدخاله كصف جديد، بدل أن يُختم بنفس serverId فيضيع عن المالك.
+    saveLegacyBooking();
+    saveLegacyBooking();
+    expect(loadBookings()).toHaveLength(2);
+    expect(loadBookings().every((b) => b.clientKey === undefined)).toBe(true);
+    const serverRows = [
+      { id: "srv-only", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+    ];
+    const merged = mergeServerBookingStatuses(loadBookings(), serverRows, "buyer-1");
+    expect(merged.filter((b) => b.serverId === "srv-only")).toHaveLength(1);
+    expect(merged.filter((b) => !b.serverId)).toHaveLength(1);
+    expect(merged.find((b) => !b.serverId)!.status).toBe("pending");
+    // إعادة المحاولة: اليتيم الباقي يُدخَل كصف جديد.
+    let calls = 0;
+    const insert = async () => {
+      calls++;
+      return { serverId: "srv-second" };
+    };
+    const retried = await retryOrphanBookings(merged, "buyer-1", insert);
+    expect(retried.retried).toBe(1);
+    expect(calls).toBe(1);
+    expect(retried.list.filter((b) => b.serverId === "srv-only")).toHaveLength(1);
+    expect(retried.list.filter((b) => b.serverId === "srv-second")).toHaveLength(1);
+  });
+
+  it("orphan merge (S2-E2): two identical legacy orphans + ONE NULL-key row across TWO visits — a failed first-visit retry must never let the second visit double-stamp the remaining orphan", async () => {
+    // السيناريو المقاس من الفاحص: يتيمان قديمان متطابقان + صف واحد.
+    // الزيارة الأولى تختم واحداً فقط (صحيح) وتُحفظ القائمة المدموجة
+    // (كما تفعل الصفحة عند ظهور serverId جديد)، ثم يفشل إدخال
+    // إعادة المحاولة (انقطاع عابر بعد نجاح الجلب) فيبقى الثاني
+    // يتيماً في المخزن. في الزيارة الثانية يُعاد تحميل القائمة
+    // المحفوظة ودمجها من جديد — ويجب ألا يُختم اليتيم الباقي
+    // بنفس serverId أبداً، بل يبقى يتيماً قابلاً لإعادة المحاولة.
+    // مجموعة claimed وحدها لا تمنع هذا: هي تمريرة واحدة فقط، أما
+    // الختم المحفوظ في القائمة نفسها فيعبر الزيارات.
+    saveLegacyBooking();
+    saveLegacyBooking();
+    const serverRows = [
+      { id: "srv-only", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+    ];
+    // الزيارة 1: دمج أول — واحد فقط يُختم.
+    const merged1 = mergeServerBookingStatuses(loadBookings(), serverRows, "buyer-1");
+    expect(merged1.filter((b) => b.serverId === "srv-only")).toHaveLength(1);
+    expect(merged1.filter((b) => !b.serverId)).toHaveLength(1);
+    // الصفحة تحفظ القائمة المدموجة فور ظهور serverId جديد.
+    persistBookings(merged1);
+    // إعادة المحاولة تفشل (الإدخال يعيد null) — الصفحة لا تحفظ
+    // شيئاً عند succeeded = 0، فيبقى اليتيم الثاني يتيماً في المخزن.
+    let calls = 0;
+    const failingInsert = async () => {
+      calls++;
+      return null;
+    };
+    const visit1Retry = await retryOrphanBookings(loadBookings(), "buyer-1", failingInsert);
+    expect(visit1Retry.retried).toBe(1);
+    expect(visit1Retry.succeeded).toBe(0);
+    expect(calls).toBe(1);
+    expect(loadBookings().filter((b) => !b.serverId)).toHaveLength(1);
+    // الزيارة 2: إعادة تحميل القائمة المحفوظة ودمجها من جديد
+    // بنفس صفوف الخادم — اليتيم الباقي يجب ألا يُختم بـ srv-only.
+    const merged2 = mergeServerBookingStatuses(loadBookings(), serverRows, "buyer-1");
+    expect(merged2.filter((b) => b.serverId === "srv-only")).toHaveLength(1);
+    expect(merged2.filter((b) => !b.serverId)).toHaveLength(1);
+    expect(merged2.find((b) => !b.serverId)!.status).toBe("pending");
+    // وإعادة محاولته ما زالت ممكنة: تُدخَل كصف جديد مميز.
+    const insert = async () => {
+      calls++;
+      return { serverId: "srv-second" };
+    };
+    const visit2Retry = await retryOrphanBookings(merged2, "buyer-1", insert);
+    expect(visit2Retry.retried).toBe(1);
+    expect(visit2Retry.succeeded).toBe(1);
+    expect(calls).toBe(2);
+    expect(visit2Retry.list.filter((b) => b.serverId === "srv-only")).toHaveLength(1);
+    expect(visit2Retry.list.filter((b) => b.serverId === "srv-second")).toHaveLength(1);
+  });
+
+  it("orphan merge: a non-legacy booking (with clientKey) never matches a NULL-key row heuristically", () => {
+    saveBooking({ ...base }); // clientKey = id (من v1.5.10 فصاعداً)
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-null", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+    ]);
+    expect(merged[0]!.serverId).toBeUndefined();
+  });
+
+  it("retry: legacy orphan with a matching NULL-key server row creates NO second row", async () => {
+    // التدفق الحقيقي للصفحة: دمج أولاً ثم إعادة محاولة. الدمج يختم
+    // اليتيم القديم بمعرّف صفه على الخادم، فلا يبقى يتيم أصلاً ولا
+    // يُستدعى الإدخال — الصف الواحد يبقى واحداً.
+    saveLegacyBooking();
+    const legacy = loadBookings()[0]!;
+    const serverRows = [
+      { id: "srv-legacy", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 },
+    ];
+    const merged = mergeServerBookingStatuses(loadBookings(), serverRows, "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-legacy");
+    let calls = 0;
+    const insert = async () => {
+      calls++;
+      return { serverId: "srv-duplicate" };
+    };
+    const retried = await retryOrphanBookings(merged, "buyer-1", insert);
+    expect(retried.retried).toBe(0);
+    expect(calls).toBe(0);
+    expect(retried.list[0]!.serverId).toBe("srv-legacy");
+    expect(legacy.id).not.toBe("srv-duplicate");
+  });
+
+  it("orphan merge: no matching client_key row leaves the orphan untouched", () => {
+    saveBooking({ ...base });
+    const merged = mergeServerBookingStatuses(loadBookings(), [
+      { id: "srv-other", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null, client_key: "someone-elses-key" },
+    ]);
+    expect(merged[0]!.serverId).toBeUndefined();
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("insert row carries client_key and the buyer id (guest: null)", () => {
+    const b = saveBooking({ ...base });
+    const row = serverBookingInsertRow(b, "buyer-1");
+    expect(row.client_key).toBe(b.id);
+    expect(row.buyer_id).toBe("buyer-1");
+    expect(row.product_id).toBe("p-1");
+    expect(row.status).toBe("pending");
+    expect(serverBookingInsertRow(b, null).buyer_id).toBeNull();
+    expect(orphanBookings(loadBookings())).toHaveLength(1);
+    expect(orphanBookings([{ ...b, serverId: "srv-1" }])).toHaveLength(0);
+  });
+
+  it("retry: failure then success stamps the serverId — and a second run creates no duplicate", async () => {
+    // خادم وهمي بقيد UNIQUE على client_key: إدخال عادي؛ النجاح الثاني
+    // ينشئ الصف، والثالثة لا يتيم فيها أصلاً.
+    const store = new Map<string, string>();
+    let calls = 0;
+    const insert = async (row: { client_key: string }) => {
+      calls++;
+      if (calls === 1) return null; // فشل أول محاولة (انقطاع).
+      const existing = store.get(row.client_key);
+      if (existing) return { serverId: existing };
+      const id = `srv-${store.size + 1}`;
+      store.set(row.client_key, id);
+      return { serverId: id };
+    };
+    const b = saveBooking({ ...base });
+    const first = await retryOrphanBookings(loadBookings(), "buyer-1", insert);
+    expect(first.succeeded).toBe(0);
+    expect(first.list[0]!.serverId).toBeUndefined();
+    expect(store.size).toBe(0);
+    const second = await retryOrphanBookings(first.list, "buyer-1", insert);
+    expect(second.retried).toBe(1);
+    expect(second.succeeded).toBe(1);
+    expect(second.list[0]!.serverId).toBe("srv-1");
+    expect(store.size).toBe(1);
+    // تشغيل ثالث بعد الختم: لا يتيم أصلاً فلا استدعاء خادم ولا صف جديد.
+    const third = await retryOrphanBookings(second.list, "buyer-1", insert);
+    expect(third.retried).toBe(0);
+    expect(calls).toBe(2);
+    expect(store.size).toBe(1);
+  });
+
+  it("retry: an already-existing confirmed row is NEVER overwritten (registered buyer)", async () => {
+    // الخلل 2: صف مؤكد على الخادم + إعادة محاولة يتيم → يبقى confirmed.
+    // الخادم الوهمي يحاكي الإدخال العادي: تعارض UNIQUE يرجع «موجود»
+    // مع المعرّف دون لمس الصف — لا كتابة لـ status إطلاقاً.
+    const store = new Map<string, { id: string; status: string }>();
+    store.set("local-1", { id: "srv-9", status: "confirmed" });
+    const insert = async (row: { client_key: string }) => {
+      const existing = store.get(row.client_key);
+      if (existing) return { alreadyExists: true, serverId: existing.id } as const;
+      const id = `srv-${store.size + 1}`;
+      store.set(row.client_key, { id, status: "pending" });
+      return { serverId: id };
+    };
+    saveBooking({ ...base });
+    // اجعل المعرّف المحلي يطابق مفتاح الصف الموجود.
+    const list = loadBookings();
+    const orphan = { ...list[0]!, id: "local-1", clientKey: "local-1" };
+    const { list: next, succeeded } = await retryOrphanBookings([orphan], "buyer-1", insert);
+    expect(succeeded).toBe(1);
+    expect(next[0]!.serverId).toBe("srv-9");
+    expect(store.get("local-1")!.status).toBe("confirmed"); // لم تُرجَع إلى pending.
+    expect(store.size).toBe(1); // لا صف ثانٍ.
+  });
+
+  it("retry: an already-existing confirmed row is NEVER overwritten (guest)", async () => {
+    // الضيف بلا قراءة: تعارض 23505 يُعلَّم synced دون معرّف، والصف
+    // المؤكد على الخادم يبقى مؤكداً — لا كتابة فوقه إطلاقاً.
+    const store = new Map<string, { id: string; status: string }>();
+    store.set("local-g", { id: "srv-g", status: "confirmed" });
+    const insert = async (row: { client_key: string }) => {
+      if (store.has(row.client_key)) return { alreadyExists: true } as const;
+      const id = `srv-${store.size + 1}`;
+      store.set(row.client_key, { id, status: "pending" });
+      return { synced: true } as const;
+    };
+    saveBooking({ ...base });
+    const list = loadBookings();
+    const orphan = { ...list[0]!, id: "local-g", clientKey: "local-g" };
+    const { list: next, succeeded } = await retryOrphanBookings([orphan], null, insert);
+    expect(succeeded).toBe(1);
+    expect(next[0]!.serverSynced).toBe(true);
+    expect(next[0]!.serverId).toBeUndefined();
+    expect(store.get("local-g")!.status).toBe("confirmed");
+    expect(store.size).toBe(1);
+    expect(orphanBookings(next)).toHaveLength(0); // لا تُعاد المحاولة.
+  });
+
+  it("retry: one orphan failing does not block the others", async () => {
+    saveBooking({ ...base, productId: "p-a" });
+    saveBooking({ ...base, productId: "p-b" });
+    const insert = async (row: { client_key: string; product_id: string }) => {
+      if (row.product_id === "p-a") return null;
+      return { serverId: "srv-b" };
+    };
+    const { list, retried, succeeded } = await retryOrphanBookings(loadBookings(), "buyer-1", insert);
+    expect(retried).toBe(2);
+    expect(succeeded).toBe(1);
+    expect(list.find((x) => x.productId === "p-b")!.serverId).toBe("srv-b");
+    expect(list.find((x) => x.productId === "p-a")!.serverId).toBeUndefined();
+  });
+
+  it("retry: an insert that throws is treated as failure, not a crash", async () => {
+    saveBooking({ ...base });
+    const { list, succeeded } = await retryOrphanBookings(loadBookings(), "buyer-1", async () => {
+      throw new Error("network down");
+    });
+    expect(succeeded).toBe(0);
+    expect(list[0]!.serverId).toBeUndefined();
+  });
+
+  it("retry: guest insert without a returned id marks serverSynced and is not retried", async () => {
+    // الضيف: الإدخال بلا RETURNING ينجح دون معرّف — يُعلَّم synced
+    // فلا تُعاد محاولته كل زيارة، ولا يُحسب يتيماً بعدها.
+    saveBooking({ ...base });
+    let calls = 0;
+    const insert = async () => {
+      calls++;
+      return { synced: true } as const;
+    };
+    const first = await retryOrphanBookings(loadBookings(), null, insert);
+    expect(first.succeeded).toBe(1);
+    expect(first.list[0]!.serverId).toBeUndefined();
+    expect(first.list[0]!.serverSynced).toBe(true);
+    expect(orphanBookings(first.list)).toHaveLength(0);
+    const second = await retryOrphanBookings(first.list, null, insert);
+    expect(second.retried).toBe(0);
+    expect(calls).toBe(1);
+  });
+});
+
+describe("v1.5.10 O1: optimistic query-data updates for setStatus / reschedule", () => {
+  const rows = [
+    { id: "srv-1", status: "confirmed", pickup_time: "اليوم بعد ساعتين", pickup_at: null },
+    { id: "srv-2", status: "pending", pickup_time: "غداً صباحاً", pickup_at: null },
+  ];
+
+  it("applyOptimisticStatus changes only the matching row, purely", () => {
+    const next = applyOptimisticStatus(rows, "srv-1", "picked_up");
+    expect(next[0]!.status).toBe("picked_up");
+    expect(next[1]!.status).toBe("pending");
+    expect(rows[0]!.status).toBe("confirmed"); // الأصل لم يتغير.
+    expect(applyOptimisticStatus(rows, "srv-missing", "picked_up")).toEqual(rows);
+  });
+
+  it("applyOptimisticReschedule resets to pending with the new time, only for that row", () => {
+    const iso = new Date("2026-12-04T06:00:00Z").toISOString();
+    const next = applyOptimisticReschedule(rows, "srv-1", "غداً صباحاً", iso);
+    expect(next[0]).toEqual({ id: "srv-1", status: "pending", pickup_time: "غداً صباحاً", pickup_at: iso });
+    expect(next[1]).toEqual(rows[1]);
+    expect(rows[0]!.status).toBe("confirmed"); // الأصل لم يتغير.
+  });
+
+  it("applyLocalStatus / applyLocalReschedule are pure local-list transforms", () => {
+    const b = saveBooking({
+      productId: "p-1", productName: "بطاطا", shopId: "s-1", shopName: "دكان أبو أحمد",
+      qty: 2, unit: "كغ", pickupTime: "غداً صباحاً", pickupAt: 1000, status: "confirmed",
+    });
+    const list = loadBookings();
+    const changed = applyLocalStatus(list, b.id, "picked_up");
+    expect(changed[0]!.status).toBe("picked_up");
+    expect(list[0]!.status).toBe("confirmed"); // الأصل لم يتغير.
+    const rescheduled = applyLocalReschedule(list, b.id, "غداً ظهراً", 2000);
+    expect(rescheduled[0]!).toMatchObject({ status: "pending", pickupTime: "غداً ظهراً", pickupAt: 2000 });
+    expect(list[0]!.status).toBe("confirmed");
+    expect(list[0]!.pickupTime).toBe("غداً صباحاً");
+  });
+
+  it("O1 fix: server failure restores the LOCAL list too (status) — no phantom picked_up after offline reload", () => {
+    // مسار setStatus في bookings.tsx حرفياً: لقطة → كتابة متفائلة
+    // محلية → فشل خادم → استعادة اللقطة.
+    const b = saveBooking({
+      productId: "p-1", productName: "بطاطا", shopId: "s-1", shopName: "دكان أبو أحمد",
+      qty: 2, unit: "كغ", pickupTime: "اليوم بعد ساعتين", status: "confirmed", serverId: "srv-1",
+    });
+    const prevLocal = loadBookings(); // اللقطة قبل الكتابة المتفائلة.
+    persistBookings(applyLocalStatus(prevLocal, b.id, "picked_up"));
+    expect(loadBookings()[0]!.status).toBe("picked_up"); // يظهر متفائلاً أولاً.
+    // فشل الخادم (محاكاة): تُستعاد اللقطة المحلية كما تُستعاد لقطة الاستعلام.
+    persistBookings(prevLocal);
+    expect(loadBookings()[0]!.status).toBe("confirmed"); // حقيقة الخادم، لا كذبة محلية.
+    expect(loadBookings()).toEqual(prevLocal);
+  });
+
+  it("O1 fix: server failure restores the LOCAL list too (reschedule: status + time) — no success without server success", () => {
+    // مسار إعادة الجدولة في bookings.tsx حرفياً: لقطة → كتابة متفائلة
+    // (موعد جديد + pending) → فشل خادم → استعادة اللقطة. تنبيه
+    // النجاح في الصفحة داخل فرع نجاح الخادم فقط، فلا يظهر هنا أبداً
+    // (تحقق بالقراءة: toast.success داخل .then النجاح لا خارجه).
+    const b = saveBooking({
+      productId: "p-1", productName: "بطاطا", shopId: "s-1", shopName: "دكان أبو أحمد",
+      qty: 2, unit: "كغ", pickupTime: "غداً صباحاً", pickupAt: 1000, status: "confirmed", serverId: "srv-1",
+    });
+    const prevLocal = loadBookings();
+    persistBookings(applyLocalReschedule(prevLocal, b.id, "غداً ظهراً", 2000));
+    const optimistic = loadBookings()[0]!;
+    expect(optimistic.pickupTime).toBe("غداً ظهراً");
+    expect(optimistic.status).toBe("pending");
+    // فشل الخادم: استعادة اللقطة المحلية.
+    persistBookings(prevLocal);
+    const restored = loadBookings()[0]!;
+    expect(restored.pickupTime).toBe("غداً صباحاً");
+    expect(restored.pickupAt).toBe(1000);
+    expect(restored.status).toBe("confirmed");
+    expect(loadBookings()).toEqual(prevLocal);
   });
 });
