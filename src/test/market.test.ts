@@ -441,7 +441,7 @@ describe("v1.5.10 follow-ups (N1/N4/N5/N8–N10)", () => {
     expect(isValidAnnouncement("رابطنا wa . me/963999")).toBe(false);
     expect(isValidAnnouncement("قناتنا t . me/abu_jrin")).toBe(false);
     expect(isValidAnnouncement("زوروا example . com/shop")).toBe(false);
-    expect(isValidAnnouncement("تابعني wa.\\u200bme/963999")).toBe(false); // محرف صفري
+    expect(isValidAnnouncement("تابعني wa.\u200bme/963999")).toBe(false); // محرف صفري
     expect(isValidAnnouncement("تابعني WA. ME/963999")).toBe(false);
     // نص عربي بريء — حتى بنقطة أو أرقام عشرية — ما زال مقبولاً.
     expect(isValidAnnouncement("خصم 50%. اليوم فقط")).toBe(true);
