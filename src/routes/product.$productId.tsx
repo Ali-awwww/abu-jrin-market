@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
-  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
+  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
 } from "@/lib/market";
 import {
   checkRestocked, isFavoriteProduct, isOnWaitlist, loadBookings, saveBooking, toggleFavoriteProduct, toggleWaitlistProduct,
@@ -68,7 +68,9 @@ function ProductPage() {
   if (!o) return <p className="p-6 text-center text-xl text-muted-foreground">المنتج غير موجود</p>;
   const isOwner = !!user && o.shop.owner_id === user.id;
   const tempClosed = isShopTemporarilyClosed(o.shop);
-  const out = o.stock <= 0;
+  // (79): النافد = مبدّل التوفر مغلق أو الكمية صفر — يُخفى قسم الحجز
+  // وتظهر قائمة الانتظار، وزرا واتساب/الاتصال مخفيان أصلاً من OfferCard.
+  const out = !isProductAvailable(o);
   const expired = isProductExpired(o);
 
   async function toggleWaitlist() {
@@ -80,7 +82,8 @@ function ProductPage() {
     if (!p) return;
     // قائمة الانتظار لمنتج نافد فقط (D3): منتج متوفر لا يُنتظَر —
     // الفحص عند الانضمام فقط، فإلغاء انتظار قديم يبقى مسموحاً.
-    if (!isOnWaitlist(p.id) && p.stock > 0) {
+    // (79): المتوفر = المبدّل مفتوح والكمية > 0 معاً.
+    if (!isOnWaitlist(p.id) && isProductAvailable(p)) {
       toast.error("المنتج متوفر حالياً — يمكنك حجزه مباشرة من هذه الصفحة");
       return;
     }
@@ -295,14 +298,14 @@ function ProductPage() {
  * نفس استعلام البحث بالاسم مع فلترة مطابقة الاسم حرفياً، الأرخص أولاً،
  * والمنتج الحالي نفسه مستثنًى. عميل فقط، بلا تهجير.
  * لا شيء يُعرض عند الخطأ أو عند عدم وجود دكان آخر يبيع الاسم نفسه.
- * متابعة v1.5.8 رقم 1: تُصفّى المنتجات النافدة (stock > 0) — منتج نافد
- * لا يظهر «الأرخص» في المقارنة.
+ * متابعة v1.5.8 رقم 1: تُصفّى المنتجات النافدة (79: isProductAvailable —
+ * المبدّل + الكمية) — منتج نافد لا يظهر «الأرخص» في المقارنة.
  */
 export function PriceComparison({ name, currentId }: { name: string; currentId: string }) {
   const q = useQuery({ queryKey: ["compare", name], queryFn: () => fetchOffers({ q: name }) });
   if (q.isLoading) return <p className="text-base text-muted-foreground">جارِ تحميل المقارنة...</p>;
   if (q.isError || !q.data) return null;
-  const rows = sameNameOffers(q.data, name).filter((o) => o.id !== currentId && o.stock > 0);
+  const rows = sameNameOffers(q.data, name).filter((o) => o.id !== currentId && isProductAvailable(o));
   if (!rows.length) return null;
   return (
     <section className="rounded-2xl border border-border bg-card p-4 shadow-soft">
