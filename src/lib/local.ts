@@ -4,7 +4,7 @@
 // والحجوزات المسجلة — انظر market.ts وملفات الصفحات).
 // لا أرقام هواتف ولا بيانات شخصية تُخزَّن هنا أبداً.
 
-import { MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
+import { isProductAvailable, MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
 
 const PREFIX = "abu-jrin-";
 
@@ -266,8 +266,12 @@ export function toggleWaitlistProduct(productId: string): boolean {
 }
 
 /** عند تحميل منتج كان في قائمة الانتظار وعاد متوفراً: تنبيه هادئ واحد. */
-export function checkRestocked(product: { id: string; name: string; stock: number }): boolean {
-  if (product.stock <= 0 || !isOnWaitlist(product.id)) return false;
+export function checkRestocked(product: { id: string; name: string; stock: number; is_available?: boolean | null }): boolean {
+  // (79) عودة التوفر تعني الكمية عادت والمبدّل مفتوح معاً — منتج
+  // أُعيد مبدّله إلى «متوفر» وكميته > 0 ينبّه المنتظرين؛ ومبدّل
+  // مغلق (ولو بكمية) لا ينبّه لأن الحجز ما زال متوقفاً.
+  if (!isProductAvailable(product)) return false;
+  if (!isOnWaitlist(product.id)) return false;
   const created = addNotification({
     kind: "restocked",
     title: `عاد «${product.name}» للتوفر`,
@@ -319,6 +323,22 @@ export type LocalBooking = {
   qty: number;
   unit: string;
   pickupTime: string;
+  /**
+   * وقت الاستلام الذي أُنشئ به صف الخادم (C v1.5.11 — البند 116):
+   * تُسجَّل عند أول إعادة جدولة محلية لحجز يتيم (بلا serverId) —
+   * فالصف على الخادم ما زال يحمل هذا الوقت القديم. يُستخدم
+   * لمطابقة اليتيم القديم إرشادياً بعد تغيير موعده، ولحارس
+   * «الوقت المحلي أحدث» في الدمج. تُمسح عند دفع الموعد للخادم.
+   */
+  originalPickupTime?: string | null;
+  /**
+   * الحالة المحلية أحدث من صف الخادم ولم تُدفع إليه بعد (C v1.5.11):
+   * تُسجَّل عند تغيير حالة يتيم (بلا serverId) محلياً — مثلاً
+   * «تم الاستلام» — فالصفحة لا تستطيع تحديث الخادم بلا معرّف.
+   * الدمج يحفظ الحالة المحلية ما دامت العلامة قائمة؛ وتُمسح عند
+   * دفع الحالة للخادم بعد الختم.
+   */
+  statusUnsynced?: boolean;
   /** طابع زمني حقيقي لوقت الاستلام (D1) — يُحسب من التسمية العربية
    * عند إنشاء الحجز؛ التسمية وحدها لا تُحلَّل إلى تاريخ. */
   pickupAt?: number | null;
@@ -423,6 +443,22 @@ function isBookingStatus(value: string): value is BookingStatus {
  * - وقت الاستلام يُستبدل من الخادم عند وجوده (pickup_at بصيغة ISO
  *   تُحوَّل إلى طابع مللي ثانية)؛ وإن لم يكن عند الخادم وقت، تبقى
  *   التسمية/الطابع المحليان.
+ * - (C v1.5.11 — البند 116) يتيم أُعيدت جدولته محلياً قبل أول دمج:
+ *   معالج الصفحة لا يحدّث الخادم بلا serverId، لكن اليتيم قد يكون
+ *   له صف خادم أصلاً (نجح إدخاله الأول وضاع الرد). الدمج القديم
+ *   كان يختمه ثم يعيد كتابة الوقت الجديد بالوقت القديم من الصف
+ *   (والحالة pending بالمؤكدة) فيضيع التغيير المحلي بصمت. لذا:
+ *   (أ) اليتيم القديم يُطابَق إرشادياً بوقته الحالي **أو** بوقته
+ *   الأصلي قبل إعادة الجدولة (originalPickupTime) — مع بقاء قاعدة
+ *   «مرشح وحيد» على اتحاد المرشحين؛ (ب) إن كان صف الخادم ما زال
+ *   يحمل الوقت الأصلي والوقت المحلي يختلف عنه، فالوقت المحلي
+ *   أحدث: يُحفظ الوقت والطابع **والحالة** المحلية (إعادة الجدولة
+ *   أبطلت التأكيد)، ولا يُعتمد من الصف إلا معرّفه؛ وإن كان الصف
+ *   يحمل الوقت الجديد أصلاً (دُفع سابقاً) فالخادم هو الأحدث
+ *   وتُعتمد قيمه كالمعتاد. (ج) تغيير حالة محلي على يتيم
+ *   (statusUnsynced — مثلاً «تم الاستلام») يُحفظ هو الآخر ولا
+ *   يُرجعه الصف إلى قيمته؛ الصفحة تدفع التغييرات المعلَّقة
+ *   للخادم بعد الختم (انظر bookings.tsx) فتُمسح العلامتان.
  */
 export function mergeServerBookingStatuses(
   list: LocalBooking[],
@@ -447,7 +483,8 @@ export function mergeServerBookingStatuses(
     // يحدث إن نجح الإدخال على الخادم وضاع الرد قبل ختم serverId.
     let row = b.serverId ? byId.get(b.serverId) : byClientKey.get(b.clientKey ?? b.id);
     if (!row && !b.serverId && !b.clientKey) {
-      // يتيم قديم (بلا clientKey): مطابقة إرشادية بمرشح وحيد فقط.
+      // يتيم قديم (بلا clientKey): مطابقة إرشادية بمرشح وحيد فقط —
+      // بوقته الحالي أو بوقته الأصلي قبل إعادة جدولة محلية (C).
       const candidates = nullKeyRows.filter(
         (r) =>
           !claimed.has(r.id) &&
@@ -455,7 +492,8 @@ export function mergeServerBookingStatuses(
           !!r.product_id &&
           r.product_id === b.productId &&
           !!r.pickup_time &&
-          r.pickup_time === b.pickupTime &&
+          (r.pickup_time === b.pickupTime ||
+            (b.originalPickupTime != null && r.pickup_time === b.originalPickupTime)) &&
           (r.shop_id == null || r.shop_id === b.shopId) &&
           (r.qty == null || r.qty === b.qty) &&
           (buyerId == null || r.buyer_id == null || r.buyer_id === buyerId),
@@ -471,11 +509,18 @@ export function mergeServerBookingStatuses(
     if (!row) return b;
     const next = { ...b };
     if (!b.serverId) next.serverId = row.id;
-    if (isBookingStatus(row.status)) next.status = row.status;
-    if (row.pickup_time) next.pickupTime = row.pickup_time;
-    if (row.pickup_at) {
-      const t = Date.parse(row.pickup_at);
-      if (!Number.isNaN(t)) next.pickupAt = t;
+    // (C) صف الخادم ما زال يحمل وقت ما قبل إعادة الجدولة والوقت
+    // المحلي يختلف عنه: التغيير المحلي أحدث ولم يُدفع بعد — يُحفظ
+    // الوقت والطابع والحالة المحلية، ويُؤخذ من الصف معرّفه فقط.
+    const staleRowTime =
+      b.originalPickupTime != null && !!row.pickup_time && row.pickup_time === b.originalPickupTime && b.pickupTime !== row.pickup_time;
+    if (isBookingStatus(row.status) && !b.statusUnsynced && !staleRowTime) next.status = row.status;
+    if (!staleRowTime) {
+      if (row.pickup_time) next.pickupTime = row.pickup_time;
+      if (row.pickup_at) {
+        const t = Date.parse(row.pickup_at);
+        if (!Number.isNaN(t)) next.pickupAt = t;
+      }
     }
     return next;
   });
@@ -638,19 +683,53 @@ export function applyLocalStatus(
   id: string,
   status: BookingStatus,
 ): LocalBooking[] {
-  return list.map((b) => (b.id === id ? { ...b, status } : b));
+  return list.map((b) => {
+    if (b.id !== id) return b;
+    // (C) حجز مختوم: التغيير يذهب للخادم عبر الصفحة الآن، فأي
+    // علامة قديمة تُمسح؛ وعند فشل الخادم تستعيد الصفحة اللقطة
+    // (O1) فتعود العلامات. يتيم: التغيير لا يصل الخادم بلا
+    // معرّف، فيُعلَّم غير مدفوع ليحفظه الدمج حتى يُدفع بعد الختم.
+    if (b.serverId) {
+      const next = { ...b, status };
+      delete next.statusUnsynced;
+      delete next.originalPickupTime;
+      return next;
+    }
+    return { ...b, status, ...(status !== b.status ? { statusUnsynced: true } : {}) };
+  });
 }
 
-/** كالسابق لإعادة الجدولة محلياً: حالة «بانتظار التأكيد» + الموعد الجديد. */
+/**
+ * كالسابق لإعادة الجدولة محلياً: حالة «بانتظار التأكيد» + الموعد الجديد.
+ * (C) يتيم يُعاد جدولته قبل أول دمج: يُسجَّل وقت ما قبل الجدولة
+ * (originalPickupTime) عند أول تغيير فعلي للوقت فقط — به يُطابَق
+ * صف الخادم القديم ويُعرف أن الوقت المحلي أحدث منه. حجز مختوم:
+ * التغيير يذهب للخادم عبر الصفحة الآن فتُمسح العلامات (وعند فشل
+ * الخادم تستعيد الصفحة اللقطة فتعود).
+ */
 export function applyLocalReschedule(
   list: LocalBooking[],
   id: string,
   pickupTime: string,
   pickupAt: number | null,
 ): LocalBooking[] {
-  return list.map((b) =>
-    b.id === id ? { ...b, pickupTime, pickupAt, status: "pending" as BookingStatus } : b,
-  );
+  return list.map((b) => {
+    if (b.id !== id) return b;
+    if (b.serverId) {
+      const next = { ...b, pickupTime, pickupAt, status: "pending" as BookingStatus };
+      delete next.statusUnsynced;
+      delete next.originalPickupTime;
+      return next;
+    }
+    const changed = pickupTime !== b.pickupTime;
+    return {
+      ...b,
+      pickupTime,
+      pickupAt,
+      status: "pending" as BookingStatus,
+      ...(changed && b.originalPickupTime == null ? { originalPickupTime: b.pickupTime } : {}),
+    };
+  });
 }
 
 /**
