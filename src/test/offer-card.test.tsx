@@ -61,10 +61,11 @@ describe("OfferCard tel: link", () => {
     const link = screen.getByRole("link", { name: /اتصل بالدكان/ });
     expect(link).toHaveAttribute("href", "tel:+963944000001");
   });
-it("shows the cash-on-delivery-only safety warning", () => {
-  render(<OfferCard offer={offer("0944000001")} distance={null} />);
-  expect(
-    screen.getByText("ادفع نقداً عند الاستلام فقط — لا تحوّل أي مبلغ مقدماً لأي سبب"),
-  ).toBeInTheDocument();
-});
+
+  it("shows the cash-on-delivery-only safety warning", () => {
+    render(<OfferCard offer={offer("0944000001")} distance={null} />);
+    expect(
+      screen.getByText("ادفع نقداً عند الاستلام فقط — لا تحوّل أي مبلغ مقدماً لأي سبب"),
+    ).toBeInTheDocument();
+  });
 });
