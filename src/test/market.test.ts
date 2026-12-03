@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arabicPlural, bookingLink, bookingQtyError, cacheAgeLabel, CATEGORIES, canRenewProduct, categoryByName, categoryDescription, cheapestId, CLOSED_MESSAGE_MAX_LENGTH, escapeHtml, escapeLike, intlPhone, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, isValidAnnouncement, isValidClosedMessage, isValidExpiryDate, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, loadOffersCache, markProductRenewed, parseStrictDateYYYYMMDD, pickupTimeToMs, rebookError, renewServerBlockedUntil, renewWaitLabel, sameNameOffers, saveOffersCache, searchOrFilter, shouldShowPhotoReminder, snoozePhotoReminder, sortOffers, tempClosedLabel, whatsappLink, type Offer } from "@/lib/market";
+import { arabicPlural, availablePickupOptions, bookingLink, bookingQtyError, cacheAgeLabel, CATEGORIES, canRenewProduct, categoryByName, categoryDescription, cheapestId, CLOSED_MESSAGE_MAX_LENGTH, escapeHtml, escapeLike, intlPhone, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, isValidAnnouncement, isValidClosedMessage, isValidExpiryDate, isOpenAt, isPhotoReminderDue, isPhotoReminderSnoozed, isValidTimeHHMM, loadOffersCache, markProductRenewed, MAX_BOOKING_QTY, parseStrictDateYYYYMMDD, pickupTimeToMs, rebookError, renewServerBlockedUntil, renewWaitLabel, sameNameOffers, saveOffersCache, searchOrFilter, shouldShowPhotoReminder, snoozePhotoReminder, sortOffers, tempClosedLabel, whatsappLink, type Offer } from "@/lib/market";
 
 const shop = { id: "s", owner_id: null, name: "x", owner_name: "x", phone: "963944000001", address: "", lat: null, lng: null, open_time: "08:00", close_time: "20:00", status: "approved" as const };
 
@@ -190,7 +190,8 @@ describe("QA fix round v1.5.9 (D1–D8)", () => {
     expect(bookingQtyError(6, 5, "كغ")).toContain("5 كغ فقط");
     expect(bookingQtyError(2, 5, "كغ")).toBeNull();
     expect(bookingQtyError(1000000, 5, "كغ")).toContain("5 كغ فقط");
-    expect(bookingQtyError(1000000, null)).toBeNull(); // بلا مخزون معروف لا حد أعلى هنا.
+    // N4: بلا مخزون معروف كان لا حد أعلى هنا؛ الآن الحد المطلق 100 يطبَّق.
+    expect(bookingQtyError(1000000, null)).toContain("القصوى");
   });
 
   it("D3: bookingLink never sends 0, negative or NaN quantities to WhatsApp", () => {
@@ -374,5 +375,92 @@ describe("v1.5.9 follow-ups and features", () => {
     expect(cacheAgeLabel(now, now)).toBe("محفوظة الآن");
     expect(cacheAgeLabel(now - 3 * 3600_000, now)).toContain("3 ساعات");
     expect(cacheAgeLabel(now - 2 * 24 * 3600_000, now)).toContain("يومين");
+  });
+});
+
+describe("v1.5.10 follow-ups (N1/N4/N5/N8–N10)", () => {
+  it("N1/N8: «قبل المغرب» بعد 18:00 دمشق يدوَّر إلى مغرب الغد لا إلى وقت ماضٍ", () => {
+    // 20:00 دمشق 3 كانون الأول = 17:00 UTC — مغرب الغد 18:00 دمشق = 15:00 UTC في 4 كانون الأول.
+    const evening = new Date("2026-12-03T17:00:00Z").getTime();
+    expect(pickupTimeToMs("اليوم قبل المغرب", evening)).toBe(new Date("2026-12-04T15:00:00Z").getTime());
+    expect(pickupTimeToMs("اليوم قبل المغرب", evening)!).toBeGreaterThan(evening);
+    // عند 18:00 تماماً (15:00 UTC) الوقت «الآن» لا مستقبل — يدوَّر أيضاً.
+    expect(pickupTimeToMs("اليوم قبل المغرب", new Date("2026-12-03T15:00:00Z").getTime())).toBe(
+      new Date("2026-12-04T15:00:00Z").getTime(),
+    );
+    // قبل 18:00 بقليل يبقى مغرب اليوم نفسه.
+    expect(pickupTimeToMs("اليوم قبل المغرب", new Date("2026-12-03T14:59:00Z").getTime())).toBe(
+      new Date("2026-12-03T15:00:00Z").getTime(),
+    );
+    // عبور نهاية الشهر: 31 كانون الأول مساءً ← 1 كانون الثاني 18:00 دمشق.
+    expect(pickupTimeToMs("اليوم قبل المغرب", new Date("2026-12-31T17:00:00Z").getTime())).toBe(
+      new Date("2027-01-01T15:00:00Z").getTime(),
+    );
+  });
+
+  it("N8: خيارات الاستلام المتاحة تستبعد «قبل المغرب» بعد 18:00 دمشق", () => {
+    const midday = new Date("2026-12-03T10:00:00Z").getTime(); // 13:00 دمشق
+    expect(availablePickupOptions(midday)).toEqual([
+      "اليوم بعد ساعة",
+      "اليوم بعد ساعتين",
+      "اليوم قبل المغرب",
+      "غداً صباحاً",
+      "غداً ظهراً",
+    ]);
+    const evening = new Date("2026-12-03T17:00:00Z").getTime(); // 20:00 دمشق
+    expect(availablePickupOptions(evening)).toEqual([
+      "اليوم بعد ساعة",
+      "اليوم بعد ساعتين",
+      "غداً صباحاً",
+      "غداً ظهراً",
+    ]);
+  });
+
+  it("N4: حد أقصى مطلق 100 للحجز الواحد في الفحص وعند الإرسال", () => {
+    expect(MAX_BOOKING_QTY).toBe(100);
+    expect(bookingQtyError(100, null)).toBeNull();
+    expect(bookingQtyError(100, 200)).toBeNull();
+    expect(bookingQtyError(101, null)).toContain("القصوى");
+    expect(bookingQtyError(1000000, null)).toContain("القصوى");
+    // حد المخزون ما زال يسبق الحد المطلق عند مخزون أقل منه.
+    expect(bookingQtyError(101, 5, "كغ")).toContain("5 كغ فقط");
+    // bookingLink يقصّ إلى 100 بدل إرسال آلاف.
+    const textOf = (link: string) => decodeURIComponent(link.split("text=")[1]!);
+    expect(textOf(bookingLink("0944000001", "بطاطا", "كغ", 5000, "اليوم بعد ساعة"))).toContain("100 كغ بطاطا");
+    expect(textOf(bookingLink("0944000001", "بطاطا", "كغ", 2, "اليوم بعد ساعة"))).toContain("2 كغ بطاطا");
+  });
+
+  it("N4: إعادة حجز بكمية فوق الحد الأقصى مرفوضة برسالة الحد", () => {
+    const openShop = { temp_closed: false, closed_until: null, closed_message: null };
+    expect(rebookError({ stock: 200 }, openShop, 150)).toContain("الحد الأقصى");
+    expect(rebookError({ stock: 200 }, openShop, 100)).toBeNull();
+  });
+
+  it("N5: روابط مموّهة بمسافات («wa. me») مرفوضة في الإعلان، والعربي البريء يمرّ", () => {
+    expect(isValidAnnouncement("تابعني wa. me/963999")).toBe(false);
+    expect(isValidAnnouncement("رابطنا wa . me/963999")).toBe(false);
+    expect(isValidAnnouncement("قناتنا t . me/abu_jrin")).toBe(false);
+    expect(isValidAnnouncement("زوروا example . com/shop")).toBe(false);
+    expect(isValidAnnouncement("تابعني wa.\u200bme/963999")).toBe(false); // محرف صفري
+    expect(isValidAnnouncement("تابعني WA. ME/963999")).toBe(false);
+    // نص عربي بريء — حتى بنقطة أو أرقام عشرية — ما زال مقبولاً.
+    expect(isValidAnnouncement("خصم 50%. اليوم فقط")).toBe(true);
+    expect(isValidAnnouncement("سعر الكغ 3.5 ل.س")).toBe(true);
+    expect(isValidAnnouncement("دكان د. أحمد — خبز طازج")).toBe(true);
+  });
+
+  it("N10: إعادة حجز منتج منتهٍ برسالة مميزة لا العامة", () => {
+    const openShop = { temp_closed: false, closed_until: null, closed_message: null };
+    const closedShop = { temp_closed: true, closed_until: "2026-12-10", closed_message: "مسافر" };
+    // غياب العرض مع علَم انتهاء (مصفّى من fetchOffers).
+    expect(rebookError(null, openShop, 2, true)).toContain("منتهي");
+    expect(rebookError(null, openShop, 2)).toContain("غير متاح");
+    // عرض حاضر بتاريخ منتهٍ.
+    expect(rebookError({ stock: 5, expiry_date: "2020-01-01" }, openShop, 2)).toContain("منتهي");
+    // الانتهاء يسبق الإغلاق والنفاد في الرسالة.
+    expect(rebookError({ stock: 5, expiry_date: "2020-01-01" }, closedShop, 2)).toContain("منتهي");
+    expect(rebookError({ stock: 0, expiry_date: "2020-01-01" }, openShop, 2)).toContain("منتهي");
+    // غير منتهٍ يبقى كما قبل.
+    expect(rebookError({ stock: 5, expiry_date: "2999-01-01" }, openShop, 2)).toBeNull();
   });
 });
