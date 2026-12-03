@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { bookingLink, fetchOffers, fetchShops, isShopTemporarilyClosed, PICKUP_TIME_OPTIONS, pickupTimeToMs, rebookError } from "@/lib/market";
 import {
-  BOOKING_STATUS_LABEL, loadBookings, updateBookingStatus, upcomingBookingReminders, type BookingStatus,
+  BOOKING_STATUS_LABEL, loadBookings, mergeServerBookingStatuses, updateBookingStatus, upcomingBookingReminders,
+  type BookingStatus, type LocalBooking, type ServerBookingRow,
 } from "@/lib/local";
 
 export const Route = createFileRoute("/bookings")({
@@ -27,17 +28,37 @@ export const Route = createFileRoute("/bookings")({
 /**
  * «حجوزاتي» (113): سجل حجوزات المشتري مع «أعد الحجز» بضغطة.
  * الحجز يُحفظ محلياً + في جدول bookings ليراه المالك؛ الحالة يحدّثها
- * المالك في «دكاني» بعد تأكيده في واتساب. إعادة حجز منتج نَفِد أو
+ * المالك في «دكاني» بعد تأكيده في واتساب، وتُقرأ حالة الخادم هنا
+ * وتُدمج في القائمة المحلية (B1) فيراها المشتري. إعادة حجز منتج نَفِد أو
  * تغيّر سعره أو أُغلق دكانه تُظهر ذلك قبل الإرسال لا بعده.
  */
 function BookingsPage() {
   const { user } = useAuth();
+  const qc = useQueryClient();
   const [list, setList] = useState(() => loadBookings());
   const [rescheduling, setRescheduling] = useState<string | null>(null);
   const [newTime, setNewTime] = useState("اليوم بعد ساعتين");
   const offers = useQuery({ queryKey: ["offers", "all"], queryFn: () => fetchOffers({}) });
   const shops = useQuery({ queryKey: ["shops"], queryFn: fetchShops });
-  const reminders = upcomingBookingReminders();
+  // B1: حالة الخادم هي مصدر حالة المالك — تُدمج في القائمة المحلية لكل
+  // حجز له serverId. عند الخطأ (بلا اتصال) يبقى data غير معرّف فتُعرض
+  // القائمة المحلية بصمت دون أي تنبيه خطأ.
+  const serverBookings = useQuery({
+    queryKey: ["my-bookings", user?.id],
+    enabled: !!user,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("bookings")
+        .select("id, status, pickup_time, pickup_at")
+        .eq("buyer_id", user!.id);
+      if (error) throw error;
+      return (data ?? []) as ServerBookingRow[];
+    },
+  });
+  const displayList = serverBookings.data ? mergeServerBookingStatuses(list, serverBookings.data) : list;
+  // S1: التذكير يُحسب من القائمة المدموجة لا من المحلية وحدها، فيتوقف
+  // عن حجز علّمه المالك «تم الاستلام» أو «لم يحضر»، ويتبع وقت الخادم.
+  const reminders = upcomingBookingReminders(Date.now(), displayList);
 
   function refresh() {
     setList(loadBookings());
@@ -48,11 +69,12 @@ function BookingsPage() {
     if (serverId) {
       const { error } = await supabase.from("bookings").update({ status }).eq("id", serverId);
       if (error) toast.error("حُدثت الحالة محلياً فقط — تعذّر تحديثها عند المالك");
+      else void qc.invalidateQueries({ queryKey: ["my-bookings"] });
     }
     refresh();
   }
 
-  async function rebook(b: (typeof list)[number]) {
+  async function rebook(b: LocalBooking) {
     const offer = (offers.data ?? []).find((o) => o.id === b.productId);
     const shop = (shops.data ?? []).find((s) => s.id === b.shopId);
     // قبل فتح واتساب: الوجود، ثم الإغلاق المؤقت، ثم النفاد، ثم الكمية (D2/D3).
@@ -73,11 +95,11 @@ function BookingsPage() {
           ⏰ تذكير: لديك {reminders.length === 1 ? "حجز" : `${reminders.length} حجوزات`} موعد استلامه خلال ساعتين — {reminders.map((r) => `«${r.productName}» من ${r.shopName}`).join("، ")}
         </p>
       )}
-      {list.length === 0 && (
+      {displayList.length === 0 && (
         <p className="text-lg text-muted-foreground">لا حجوزات بعد — احجز أي منتج من صفحته وسيظهر هنا مع حالته.</p>
       )}
       <ul className="space-y-3">
-        {list.map((b) => {
+        {displayList.map((b) => {
           const offer = (offers.data ?? []).find((o) => o.id === b.productId);
           const gone = offer !== undefined && offer.stock <= 0;
           // زر إعادة الحجز معطَّل أيضاً عند الإغلاق المؤقت (D2) — مثل بطاقة المنتج.
@@ -113,6 +135,12 @@ function BookingsPage() {
                     onClick={() => {
                       // إعادة الجدولة تعيد الحالة إلى «بانتظار التأكيد».
                       // يُحفظ الطابع الزمني الجديد مع التسمية (D1) محلياً وعلى الخادم.
+                      // B1: إن كان الحجز مؤكداً من المالك (الحالة المدموجة)،
+                      // ننبّه صراحة قبل محو التأكيد — الموعد الجديد يحتاج
+                      // تأكيد المالك مجدداً — ثم نتابع كما قبل.
+                      if (b.status === "confirmed") {
+                        toast.warning("كان هذا الحجز مؤكَّداً — الموعد الجديد يعيده إلى «بانتظار التأكيد» ويحتاج تأكيد المالك مجدداً");
+                      }
                       const pickupAt = pickupTimeToMs(newTime);
                       const all = loadBookings().map((x) =>
                         x.id === b.id ? { ...x, pickupTime: newTime, pickupAt: pickupAt ?? null, status: "pending" as BookingStatus } : x,
@@ -122,7 +150,13 @@ function BookingsPage() {
                       } catch {
                         // تجاهل.
                       }
-                      if (b.serverId) void supabase.from("bookings").update({ pickup_time: newTime, pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null, status: "pending" }).eq("id", b.serverId);
+                      if (b.serverId) {
+                        void supabase.from("bookings").update({ pickup_time: newTime, pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null, status: "pending" }).eq("id", b.serverId)
+                          .then(
+                            () => { void qc.invalidateQueries({ queryKey: ["my-bookings"] }); },
+                            () => { /* بلا اتصال: تبقى النسخة المحلية هي المعروضة */ },
+                          );
+                      }
                       setRescheduling(null);
                       refresh();
                       toast.success("تمت إعادة الجدولة — أرسل رسالة واتساب جديدة للمالك ليؤكدها");
