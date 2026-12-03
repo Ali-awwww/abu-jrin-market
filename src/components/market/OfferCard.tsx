@@ -6,7 +6,7 @@ import { OpenBadge } from "./OpenBadge";
 import { DemoBadge } from "./DemoBadge";
 import { ProductImage } from "./ProductImage";
 import {
-  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, isExpiringSoon, isProductExpired, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
+  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
 } from "@/lib/market";
 import { isFavoriteProduct, toggleFavoriteProduct } from "@/lib/local";
 
@@ -14,7 +14,11 @@ export function OfferCard({
   offer, cheapest, nearest, distance,
 }: { offer: Offer & { photoSrc?: string | null }; cheapest?: boolean; nearest?: boolean; distance: number | null }) {
   const s = offer.shop;
-  const out = offer.stock <= 0;
+  // (79 — v1.5.11، والبند 117): النافد = مبدّل التوفر مغلق أو الكمية
+  // صفر. كان `out` يغيّر النص فقط ويبقى زر واتساب/الاتصال عاملاً
+  // فيصل طلب حجز عن منتج نافد — الآن تُخفى الأزرار كلها للنافد
+  // كالمنتهي والمغلق مؤقتاً، في القوائم وفي صفحة المنتج معاً.
+  const out = !isProductAvailable(offer);
   // الدكان المغلق مؤقتاً (101): تتوقف أزرار الحجز والتواصل عنه مؤقتاً.
   const tempClosed = isShopTemporarilyClosed(s);
   // N3: منتج منتهٍ — بلا أزرار اتصال/حجز واتساب (صفحة المنتج تعرض
@@ -37,6 +41,7 @@ export function OfferCard({
         {offer.condition === "used" && <span className="rounded-full bg-secondary px-3 py-1 text-sm font-bold">مستعمل</span>}
         {isExpiringSoon(offer) && <span className="rounded-full bg-accent px-3 py-1 text-sm font-bold text-accent-foreground">⏳ قارب على الانتهاء</span>}
         {expired && <span className="rounded-full bg-destructive px-3 py-1 text-sm font-bold text-destructive-foreground">منتهٍ — لا يُعرض للبيع</span>}
+        {out && !expired && <span className="rounded-full bg-destructive px-3 py-1 text-sm font-bold text-destructive-foreground">نافد — لا حجز حالياً</span>}
         <button
           type="button"
           onClick={toggleFav}
@@ -74,6 +79,8 @@ export function OfferCard({
       </div>
       {expired ? (
         <p className="mt-3 rounded-xl bg-muted p-3 text-center text-base font-bold">هذا المنتج منتهي الصلاحية — لا حجز ولا تواصل عنه</p>
+      ) : out ? (
+        <p className="mt-3 rounded-xl bg-muted p-3 text-center text-base font-bold">نفدت الكمية — لا حجز حتى يعود التوفر</p>
       ) : tempClosed ? (
         <p className="mt-3 rounded-xl bg-muted p-3 text-center text-base font-bold">الدكان مغلق مؤقتاً — الحجز والتواصل متوقفان حتى يعود</p>
       ) : (
