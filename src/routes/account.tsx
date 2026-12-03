@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { intlPhone, phoneToEmail } from "@/lib/market";
+import { clearNotifications, isComfortableView, isDataSaver, loadNotifications, markAllNotificationsRead, setComfortableView, setDataSaver, unreadNotificationCount } from "@/lib/local";
 import { fieldCls } from "@/lib/ui";
 import UpdateSection from "@/components/UpdateSection";
 
@@ -43,6 +44,10 @@ function Account() {
           <p dir="ltr" className="text-right">📞 {meta.phone}</p>
         </div>
         <Button asChild size="xl" variant="secondary" className="w-full"><Link to="/my-shop">🏪 دكاني</Link></Button>
+        <Button asChild size="xl" variant="secondary" className="w-full"><Link to="/favorites">❤️ مفضلتي</Link></Button>
+        <Button asChild size="xl" variant="secondary" className="w-full"><Link to="/bookings">📋 حجوزاتي</Link></Button>
+        <NotificationsSection />
+        <SettingsSection />
         {isAdmin && (
           <Button asChild size="xl" variant="accent" className="w-full"><Link to="/admin">✅ الموافقة على الدكاكين</Link></Button>
         )}
@@ -86,7 +91,98 @@ function Account() {
       <button className="w-full py-3 text-lg font-bold text-primary" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
         {mode === "login" ? "ليس لديك حساب؟ سجّل الآن" : "لديك حساب؟ ادخل"}
       </button>
+      <SettingsSection />
       <UpdateSection />
     </main>
+  );
+}
+
+/** صندوق التنبيهات الهادئة داخل التطبيق (99/100/114): يظهر عند فتح التطبيق، بلا إشعارات دفع. */
+function NotificationsSection() {
+  const [notes, setNotes] = useState(() => loadNotifications());
+  const unread = unreadNotificationCount();
+  if (!notes.length) return null;
+  return (
+    <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xl font-bold">🔔 تنبيهاتي {unread > 0 ? `(${unread} جديدة)` : ""}</h2>
+        <button
+          type="button"
+          className="text-base font-bold text-primary"
+          onClick={() => {
+            markAllNotificationsRead();
+            setNotes(loadNotifications());
+          }}
+        >
+          تعليم الكل كمقروء
+        </button>
+      </div>
+      <ul className="space-y-2">
+        {notes.slice(0, 10).map((n) => (
+          <li key={n.id} className={`rounded-xl border border-border p-3 ${n.read ? "opacity-60" : ""}`}>
+            <p className="text-lg font-bold">{n.title}</p>
+            <p className="text-base text-muted-foreground">{n.body}</p>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="w-full py-2 text-center text-base text-muted-foreground"
+        onClick={() => {
+          clearNotifications();
+          setNotes([]);
+        }}
+      >
+        مسح كل التنبيهات
+      </button>
+    </section>
+  );
+}
+
+/**
+ * الإعدادات (105 توفير البيانات + 107 العرض المريح): مفتاحان محفوظان
+ * محلياً على هذا الجهاز. الإعدادات للجميع — تظهر حتى دون تسجيل.
+ */
+export function SettingsSection() {
+  const [dataSaver, setDataSaverState] = useState(() => isDataSaver());
+  const [comfortable, setComfortableState] = useState(() => isComfortableView());
+  return (
+    <section className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">⚙️ الإعدادات</h2>
+      <label className="flex items-start gap-3 text-lg font-bold">
+        <input
+          type="checkbox"
+          className="mt-1 size-6 shrink-0"
+          checked={dataSaver}
+          onChange={(e) => {
+            setDataSaver(e.target.checked);
+            setDataSaverState(e.target.checked);
+          }}
+        />
+        <span>
+          📶 وضع توفير البيانات
+          <span className="block text-base font-normal text-muted-foreground">يوقف تحميل صور المنتجات تلقائياً ويعرض نصاً وأسعاراً فقط — اضغط أي صورة لتحميلها. مفيد على اتصال 2G ضعيف.</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-3 text-lg font-bold">
+        <input
+          type="checkbox"
+          className="mt-1 size-6 shrink-0"
+          checked={comfortable}
+          onChange={(e) => {
+            setComfortableView(e.target.checked);
+            setComfortableState(e.target.checked);
+          }}
+        />
+        <span>
+          🔎 عرض مريح
+          <span className="block text-base font-normal text-muted-foreground">خط أكبر وأزرار أكبر، والرئيسية مختصرة إلى بحث ودكاكين ومفضلة — وكل شيء آخر يبقى قابلاً للوصول بنقرة.</span>
+        </span>
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <Button asChild size="xl" variant="secondary"><Link to="/favorites">❤️ مفضلتي</Link></Button>
+        <Button asChild size="xl" variant="secondary"><Link to="/bookings">📋 حجوزاتي</Link></Button>
+      </div>
+    </section>
   );
 }
