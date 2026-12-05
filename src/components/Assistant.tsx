@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 import { askAssistant } from "@/lib/assistant";
-import { formatSyp, formatUsd, intlPhone, isProductAvailable, whatsappLink, type Offer } from "@/lib/market";
+import { formatSyp, formatUsd, hasUsdPrice, intlPhone, isProductAvailable, whatsappLink, type Offer } from "@/lib/market";
 
 type Message = {
   id: string;
@@ -284,7 +284,7 @@ export function Assistant() {
   };
 
   return (
-    <div className="fixed bottom-20 left-4 z-50 rtl" dir="rtl">
+    <div className="fixed bottom-24 left-4 z-50 rtl" dir="rtl">
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
@@ -371,8 +371,11 @@ export function Assistant() {
                             </p>
                           </div>
                           <div className="text-left font-bold text-primary text-sm">
-                            <div>{formatSyp(offer.price_syp)}</div>
-                            <div className="text-xs text-muted-foreground">{formatUsd(offer.price_usd)}</div>
+                            <div className="whitespace-nowrap">{formatSyp(offer.price_syp)}</div>
+                            {/* (183 — v1.5.13): سطر الدولار مخفي حين يكون أقل من سنت واحد. */}
+                            {hasUsdPrice(offer.price_usd) && (
+                              <div className="whitespace-nowrap text-xs text-muted-foreground">{formatUsd(offer.price_usd)}</div>
+                            )}
                           </div>
                         </div>
 
