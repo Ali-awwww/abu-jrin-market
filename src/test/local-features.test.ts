@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  addNotification, applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, checkFollowedShopNewProducts, checkReopenedShops, checkRestocked,
+  addNotification, applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, BOOKING_STATUS_LABEL, checkFollowedShopNewProducts, checkReopenedShops, checkRestocked,
   isComfortableView, isDataSaver, isFavoriteProduct, isFollowingShop, loadBookings,
   loadFollowedShops, loadNotifications, loadOpenAlerts, loadWaitlistProductIds,
   mergeServerBookingStatuses, orphanBookings, persistBookings, resolvePickupTime, retryOrphanBookings, saveBooking, serverBookingInsertRow, setComfortableView, setDataSaver, toggleFavoriteProduct, toggleFollowShop,
@@ -911,5 +911,127 @@ describe("v1.5.11 C (116): orphan rescheduled / status-changed locally before fi
     expect(calls).toBe(0);
     expect(retried.list[0]!.serverId).toBe("srv-legacy");
     expect(retried.list[0]!.pickupTime).toBe("غداً صباحاً");
+  });
+});
+
+describe("v1.5.12 O1: a NULL pickup_time server row is treated as stale", () => {
+  const base = {
+    productId: "p-1",
+    productName: "بطاطا",
+    shopId: "s-1",
+    shopName: "دكان أبو أحمد",
+    qty: 2,
+    unit: "كغ",
+    pickupTime: "اليوم بعد ساعتين",
+    status: "pending" as const,
+  };
+  const rowFor = (orphan: { clientKey?: string | null; id: string }, status = "confirmed", pickup_time: string | null = null) => ({
+    id: "srv-null-time",
+    status,
+    pickup_time,
+    pickup_at: null,
+    client_key: orphan.clientKey ?? orphan.id,
+    product_id: "p-1",
+    shop_id: "s-1",
+    buyer_id: "buyer-1",
+    qty: 2,
+  });
+
+  it("a rescheduled orphan merged against a NULL-time row keeps its new time AND its pending status", () => {
+    const orphan = saveBooking({ ...base });
+    persistBookings(applyLocalReschedule(loadBookings(), orphan.id, "غداً صباحاً", 2000));
+    const merged = mergeServerBookingStatuses(loadBookings(), [rowFor(orphan)], "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-null-time");
+    expect(merged[0]!.pickupTime).toBe("غداً صباحاً");
+    expect(merged[0]!.pickupAt).toBe(2000);
+    // الوقت بلا قيمة في الصف لا يعني أن الخادم أحدث — الحالة المحلية تبقى.
+    expect(merged[0]!.status).toBe("pending");
+  });
+
+  it("guard: a stamped booking merged against a NULL-time row still adopts the row status (no local change to protect)", () => {
+    const stamped = saveBooking({ ...base, serverId: "srv-1" });
+    const merged = mergeServerBookingStatuses(
+      loadBookings(),
+      [{ ...rowFor(stamped), id: "srv-1" }],
+      "buyer-1",
+    );
+    expect(merged[0]!.status).toBe("confirmed");
+    expect(merged[0]!.pickupTime).toBe("اليوم بعد ساعتين");
+  });
+
+  it("guard: a legacy orphan (no clientKey) is NOT matched heuristically to a NULL-time row", () => {
+    const b = saveBooking({ ...base });
+    persistBookings(
+      loadBookings().map((x) => {
+        if (x.id !== b.id) return x;
+        const copy = { ...x };
+        delete copy.clientKey;
+        return copy;
+      }),
+    );
+    const merged = mergeServerBookingStatuses(
+      loadBookings(),
+      [{ id: "srv-null", status: "confirmed", pickup_time: null, pickup_at: null, client_key: null, product_id: "p-1", shop_id: "s-1", buyer_id: "buyer-1", qty: 2 }],
+      "buyer-1",
+    );
+    expect(merged[0]!.serverId).toBeUndefined();
+    expect(merged[0]!.status).toBe("pending");
+  });
+});
+
+describe("v1.5.12 (120): booking cancellation", () => {
+  const base = {
+    productId: "p-1",
+    productName: "بطاطا",
+    shopId: "s-1",
+    shopName: "دكان أبو أحمد",
+    qty: 2,
+    unit: "كغ",
+    pickupTime: "اليوم بعد ساعتين",
+    status: "pending" as const,
+  };
+  const rowFor = (b: { clientKey?: string | null; id: string }, status: string) => ({
+    id: "srv-1",
+    status,
+    pickup_time: "اليوم بعد ساعتين",
+    pickup_at: null,
+    client_key: b.clientKey ?? b.id,
+    product_id: "p-1",
+    shop_id: "s-1",
+    buyer_id: "buyer-1",
+    qty: 2,
+  });
+
+  it("the cancelled label exists", () => {
+    expect(BOOKING_STATUS_LABEL.cancelled).toBe("ملغى");
+  });
+
+  it("merge adopts a server 'cancelled' for a stamped booking", () => {
+    const stamped = saveBooking({ ...base, serverId: "srv-1" });
+    const merged = mergeServerBookingStatuses(loadBookings(), [rowFor(stamped, "cancelled")], "buyer-1");
+    expect(merged[0]!.status).toBe("cancelled");
+  });
+
+  it("a local cancel on an orphan is marked unsynced and survives the merge", () => {
+    const orphan = saveBooking({ ...base });
+    persistBookings(applyLocalStatus(loadBookings(), orphan.id, "cancelled"));
+    expect(loadBookings()[0]!.statusUnsynced).toBe(true);
+    const merged = mergeServerBookingStatuses(loadBookings(), [rowFor(orphan, "confirmed")], "buyer-1");
+    expect(merged[0]!.serverId).toBe("srv-1");
+    expect(merged[0]!.status).toBe("cancelled");
+  });
+
+  it("a cancelled orphan is retried as a cancelled row, not as pending", () => {
+    const orphan = saveBooking({ ...base });
+    persistBookings(applyLocalStatus(loadBookings(), orphan.id, "cancelled"));
+    const row = serverBookingInsertRow(loadBookings()[0]!, "buyer-1");
+    expect(row.status).toBe("cancelled");
+    expect(row.client_key).toBe(orphan.clientKey ?? orphan.id);
+  });
+
+  it("cancelled bookings get no pickup reminder", () => {
+    saveBooking({ ...base, status: "cancelled", pickupAt: Date.now() + 3600_000 });
+    expect(upcomingBookingReminders(Date.now(), loadBookings())).toHaveLength(0);
+    expect(loadBookings()[0]!.status).toBe("cancelled");
   });
 });

@@ -78,7 +78,7 @@ describe("OfferCard tel: link", () => {
     );
     expect(screen.getByText(/منتهٍ/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /اتصل بالدكان/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /تواصل واتساب/ })).toBeNull();
     // المفضلة والاتجاهات تبقيان — المخفي هو التواصل والحجز فقط.
     expect(screen.getByRole("button", { name: /احفظ في المفضلة/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /الاتجاهات إلى الدكان/ })).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe("OfferCard tel: link", () => {
       />,
     );
     expect(screen.getByRole("link", { name: /اتصل بالدكان/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /احجز عبر واتساب/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /تواصل واتساب/ })).toBeInTheDocument();
     expect(screen.queryByText(/منتهٍ/)).toBeNull();
   });
 });
@@ -102,7 +102,7 @@ describe("OfferCard availability (79 + 117)", () => {
     render(<OfferCard offer={{ ...offer("0944000001"), stock: 0 }} distance={null} />);
     expect(screen.getByText(/نافد/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /اتصل بالدكان/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /تواصل واتساب/ })).toBeNull();
     // المفضلة والاتجاهات تبقيان — المخفي هو التواصل والحجز فقط.
     expect(screen.getByRole("button", { name: /احفظ في المفضلة/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /الاتجاهات إلى الدكان/ })).toBeInTheDocument();
@@ -114,7 +114,7 @@ describe("OfferCard availability (79 + 117)", () => {
     );
     expect(screen.getByText(/نافد/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /اتصل بالدكان/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /تواصل واتساب/ })).toBeNull();
   });
 
   it("an available offer still shows both contact buttons and no out-of-stock mark", () => {
@@ -122,7 +122,15 @@ describe("OfferCard availability (79 + 117)", () => {
       <OfferCard offer={{ ...offer("0944000001"), stock: 5, is_available: true }} distance={null} />,
     );
     expect(screen.getByRole("link", { name: /اتصل بالدكان/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /احجز عبر واتساب/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /تواصل واتساب/ })).toBeInTheDocument();
     expect(screen.queryByText(/نافد/)).toBeNull();
+  });
+
+  it("118: the WhatsApp button is honestly labelled «تواصل واتساب» — it opens a chat, it does not create a booking", () => {
+    render(
+      <OfferCard offer={{ ...offer("0944000001"), stock: 5, is_available: true }} distance={null} />,
+    );
+    expect(screen.getByRole("link", { name: /تواصل واتساب/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /احجز عبر واتساب/ })).toBeNull();
   });
 });
