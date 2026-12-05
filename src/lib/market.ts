@@ -315,6 +315,24 @@ export function cheapestId(offers: Offer[]) {
   if (!inStock.length) return undefined;
   return inStock.reduce<Offer | null>((m, o) => (!m || o.price_syp < m.price_syp ? o : m), null)?.id;
 }
+
+/**
+ * «الأرخص اليوم» في الرئيسية: أرخص عرض متوفر لكل منتج — والتجميع
+ * بالاسم المطبَّع (O3 — v1.5.12) لا بالاسم الخام: «بطاطا» و«بطاطا »
+ * وبألف مختلفة كانت تعطي بطاقتي «أرخص» منفصلتين لنفس المنتج.
+ * (نُقلت من routes/index.tsx إلى هنا لتُختبَر مباشرة بلا وحدة الصفحة.)
+ */
+export function cheapestToday(offers: Offer[]): Offer[] {
+  const best = new Map<string, Offer>();
+  for (const o of offers) {
+    // (79) النافد — بالمبدّل أو بالكمية — لا يظهر «الأرخص اليوم».
+    if (!isProductAvailable(o)) continue;
+    const key = normalizeProductName(o.name);
+    const cur = best.get(key);
+    if (!cur || o.price_syp < cur.price_syp) best.set(key, o);
+  }
+  return [...best.values()];
+}
 export function nearestId(offers: Offer[], from: [number, number]) {
   let best: { id: string; d: number } | null = null;
   for (const o of offers) {
@@ -557,6 +575,39 @@ export function isExpiringSoon(p: { expiry_date?: string | null }, now: number =
  */
 export function isProductAvailable(p: { stock: number; is_available?: boolean | null }): boolean {
   return p.is_available !== false && p.stock > 0;
+}
+
+/**
+ * هل زر «أعد الحجز» نافد لهذا العرض (N1 — v1.5.12)؟ نفس تعريف
+ * التوفر في isProductAvailable (المبدّل + الكمية)، لا الكمية وحدها:
+ * السطر القديم في bookings.tsx (`offer.stock <= 0`) كان يُبقي الزر
+ * مفعّلاً لمنتج أطفأ صاحبه زر «متوفر» مع مخزون > 0. بلا عرض أصلاً
+ * (منتج مصفّى من القوائم) يرجع false — للصفحة رسالتها الخاصة لتلك الحالة.
+ */
+export function isRebookGone(offer: { stock: number; is_available?: boolean | null } | null | undefined): boolean {
+  return offer !== undefined && offer !== null && !isProductAvailable(offer);
+}
+
+/**
+ * فحص المخزون الطازج لحظة الحجز (119 — v1.5.12): يرجع رسالة خطأ
+ * عربية أو null. `fresh` هو المنتج كما أُعيد جلبه الآن:
+ * - undefined: تعذّرت إعادة القراءة (بلا اتصال) — يُعتمد فحص
+ *   المخزون المخزّن الذي سبقه، فلا يُمنع الحجز دون اتصال.
+ * - null: المنتج غير موجود أصلاً (أُزيل/أُخفي) — يُرفض.
+ * - غير ذلك: النفاد بالمبدّل أو الكمية، ثم حدّ الكمية الطازج.
+ * هذا لا يحجز المخزون ولا يخصمه — مشتريان متزامنان تماماً قد
+ * يتجاوزان آخر وحدة؛ الحل الكامل خصمٌ عبر دالة خادم (انظر
+ * BUILD-1.5.12.md) وهو أكبر من دورة واحدة بلا وصول حي.
+ */
+export function bookingFreshStockError(
+  fresh: { stock: number; is_available?: boolean | null } | null | undefined,
+  qty: number,
+  unit?: string,
+): string | null {
+  if (fresh === undefined) return null;
+  if (fresh === null) return "هذا المنتج غير متاح حالياً — قد يكون أُزيل من البيع";
+  if (!isProductAvailable(fresh)) return "المنتج نافد حالياً — أُزيل من الحجز، اطلب تنبيهاً عند عودته من صفحته";
+  return bookingQtyError(qty, fresh.stock, unit);
 }
 
 /** هل تاريخ الانتهاء صالح (YYYY-MM-DD حقيقي وليس في الماضي)؟ */

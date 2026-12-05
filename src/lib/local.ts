@@ -4,6 +4,7 @@
 // والحجوزات المسجلة — انظر market.ts وملفات الصفحات).
 // لا أرقام هواتف ولا بيانات شخصية تُخزَّن هنا أبداً.
 
+import { supabase } from "@/integrations/supabase/client";
 import { isProductAvailable, MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
 
 const PREFIX = "abu-jrin-";
@@ -286,12 +287,17 @@ export function checkRestocked(product: { id: string; name: string; stock: numbe
 
 /* ---------- الحجوزات — النسخة المحلية للمشتري (81/103/113) ---------- */
 
-export type BookingStatus = "pending" | "confirmed" | "picked_up" | "no_show";
+export type BookingStatus = "pending" | "confirmed" | "picked_up" | "no_show" | "cancelled";
 export const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
   pending: "بانتظار التأكيد",
   confirmed: "مؤكَّد",
   picked_up: "تم الاستلام",
   no_show: "لم يحضر",
+  // (120 — v1.5.12): إلغاء من المشتري أو المالك. القيد في قاعدة
+  // البيانات يسمح بها فقط بعد ترحيل v1.5.12 (انظر
+  // supabase/migration-v1512-booking-cancel.sql)؛ قبله يرفض الخادم
+  // إدخال/تحديث صف بها فيبقى الإلغاء محلياً فقط حتى يُطبَّق الترحيل.
+  cancelled: "ملغى",
 };
 
 export type LocalBooking = {
@@ -374,6 +380,61 @@ export function persistBookings(list: LocalBooking[]): void {
   writeJson("bookings", list);
 }
 
+/**
+ * حمولة حجز جديد من حجز قديم لإعادة الحجز (118 — v1.5.12): نفس
+ * المنتج والدكان والكمية والوحدة ووقت الاستلام، لكن الحالة دائماً
+ * «بانتظار التأكيد» (إعادة الحجز حجز جديد لا إحياء للقديم — حتى
+ * لو كان القديم picked_up أو ملغى). الطابع الزمني يُعاد حسابه من
+ * التسمية لحظة إعادة الحجز (pickupTimeToMs) لأن طابع الحجز القديم
+ * قد يكون ماضياً؛ وإن تعذّر تحليل التسمية يُحفَظ الطابع القديم.
+ * saveBooking يمنح الحجز الجديد id/clientKey جديدين، فلا يندمج
+ * مع القديم ولا يكتبه فوقه أبداً.
+ */
+export function newRebookBooking(b: LocalBooking): Omit<LocalBooking, "id" | "createdAt"> {
+  return {
+    productId: b.productId,
+    productName: b.productName,
+    shopId: b.shopId,
+    shopName: b.shopName,
+    qty: b.qty,
+    unit: b.unit,
+    pickupTime: b.pickupTime,
+    pickupAt: pickupTimeToMs(b.pickupTime) ?? b.pickupAt ?? null,
+    status: "pending",
+  };
+}
+
+/**
+ * نتيجة إدخال حجز على الخادم (103/S2) — المسار المسجَّل الوحيد
+ * لإنشاء صف حجز، يستخدمه book() في صفحة المنتج وrebook() في
+ * «حجوزاتي» معاً فلا يتكرر الكود بينهما:
+ * - `{ serverId }`: أُدخل الصف وعاد معرّفه (مشترٍ مسجَّل).
+ * - `{ synced: true }`: أُدخل الصف لكن معرّفه غير معروف (ضيف —
+ *   الإدخال بلا RETURNING لأن سياسة القراءة لا تغطي صفوف الضيوف،
+ *   فـ .select("id") يُسقط الإدخال كله بخرق RLS).
+ * - `null`: فشل الإدخال — يبقى الحجز يتيماً محلياً وتُعاد محاولته
+ *   عند فتح «حجوزاتي» (S2) بمفتاح عدم التكرار فلا يتكرر الصف.
+ * إدخال عادي (لا upsert): تعارض 23505 على client_key يعني الصف
+ * موجود أصلاً — وهنا يُرجَع null فيبقى الحجز يتيماً حتى يختمه
+ * الدمج/إعادة المحاولة في «حجوزاتي» بمعرّف الصف الموجود، بدل أن
+ * يُكتب فوقه شيء أبداً.
+ */
+export type ServerInsertOutcome = { serverId: string } | { synced: true } | null;
+
+export async function insertBookingRowOnServer(
+  b: LocalBooking,
+  buyerId: string | null,
+): Promise<ServerInsertOutcome> {
+  const row = serverBookingInsertRow(b, buyerId);
+  if (buyerId) {
+    const { data } = await supabase.from("bookings").insert(row).select("id").maybeSingle();
+    const id = (data?.id as string | undefined) ?? null;
+    return id ? { serverId: id } : null;
+  }
+  const { error } = await supabase.from("bookings").insert(row);
+  return !error ? { synced: true } : null;
+}
+
 export function updateBookingStatus(id: string, status: BookingStatus): void {
   writeJson(
     "bookings",
@@ -401,7 +462,7 @@ export type ServerBookingRow = {
   qty?: number | null;
 };
 
-const VALID_BOOKING_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "picked_up", "no_show"];
+const VALID_BOOKING_STATUSES: readonly BookingStatus[] = ["pending", "confirmed", "picked_up", "no_show", "cancelled"];
 
 function isBookingStatus(value: string): value is BookingStatus {
   return (VALID_BOOKING_STATUSES as readonly string[]).includes(value);
@@ -512,8 +573,13 @@ export function mergeServerBookingStatuses(
     // (C) صف الخادم ما زال يحمل وقت ما قبل إعادة الجدولة والوقت
     // المحلي يختلف عنه: التغيير المحلي أحدث ولم يُدفع بعد — يُحفظ
     // الوقت والطابع والحالة المحلية، ويُؤخذ من الصف معرّفه فقط.
+    // (O1 — v1.5.12): وقت الصف NULL يُعامَل كقديم أيضاً — صف بلا
+    // وقت لا يمكن أن يكون أحدث من تغيير محلي؛ قبله كان الدمج يعتمد
+    // حالة الصف (مثلاً confirmed) رغم إعادة الجدولة المحلية.
     const staleRowTime =
-      b.originalPickupTime != null && !!row.pickup_time && row.pickup_time === b.originalPickupTime && b.pickupTime !== row.pickup_time;
+      b.originalPickupTime != null &&
+      (row.pickup_time == null || row.pickup_time === b.originalPickupTime) &&
+      b.pickupTime !== row.pickup_time;
     if (isBookingStatus(row.status) && !b.statusUnsynced && !staleRowTime) next.status = row.status;
     if (!staleRowTime) {
       if (row.pickup_time) next.pickupTime = row.pickup_time;
