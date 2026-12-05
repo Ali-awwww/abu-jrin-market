@@ -6,7 +6,7 @@ import { OpenBadge } from "./OpenBadge";
 import { DemoBadge } from "./DemoBadge";
 import { ProductImage } from "./ProductImage";
 import {
-  directionsLink, formatDistance, formatSyp, formatUsd, intlPhone, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
+  directionsLink, formatDistance, formatSyp, formatUsd, hasUsdPrice, intlPhone, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, recordProductEvent, whatsappLink, type Offer,
 } from "@/lib/market";
 import { isFavoriteProduct, toggleFavoriteProduct } from "@/lib/local";
 
@@ -57,13 +57,25 @@ export function OfferCard({
         <div className="min-w-0 flex-1">
           <h3 className="text-xl font-bold"><Link to="/product/$productId" params={{ productId: offer.id }} className="underline-offset-4 hover:underline">{offer.name}</Link></h3>
           {offer.description ? <p className="text-base text-muted-foreground">{offer.description}</p> : null}
-          <p className="text-2xl font-extrabold text-primary">
+          {/* (181 — v1.5.13): كتلة السعر لا تتفتت كلمةً كلمةً — كل سعر وحدة
+              nowrap مستقلة (القديم وحده، والجديد وحده)، والسطر يلتف بين
+              الوحدتين فقط عند الضيق. nowrap على السطر كله كان يُفيض
+              السعرين معاً خارج البطاقة (ثبت بالتصيير على 360: 198 بكسل
+              في 173 متاحة). وعلى الضيق يصغّر الخط درجة بدل الالتفاف. */}
+          <p className="text-xl font-extrabold text-primary sm:text-2xl">
             {offer.old_price_syp != null && offer.old_price_syp > offer.price_syp && (
-              <span className="me-2 text-lg font-normal text-muted-foreground line-through">{formatSyp(offer.old_price_syp)}</span>
-            )}
-            {formatSyp(offer.price_syp)}
+              <span className="me-2 whitespace-nowrap text-base font-normal text-muted-foreground line-through sm:text-lg">{formatSyp(offer.old_price_syp)}</span>
+            )}{" "}
+            <span className="whitespace-nowrap">{formatSyp(offer.price_syp)}</span>
           </p>
-          <p className="text-lg font-semibold text-muted-foreground">{formatUsd(offer.price_usd)} <span className="text-base">/ {offer.unit}</span></p>
+          {/* (183 — v1.5.13): سطر الدولار مخفي كله حين يكون أقل من سنت —
+              الحقل الفارغ يُخزَّن صفراً فكان يظهر «$0.00»؛ والوحدة ملتصقة
+              بالدولار بلا مسافة قابلة للكسر حول «/». */}
+          {hasUsdPrice(offer.price_usd) && (
+            <p className="whitespace-nowrap text-base font-semibold text-muted-foreground sm:text-lg">
+              <span className="whitespace-nowrap">{formatUsd(offer.price_usd)} / {offer.unit}</span>
+            </p>
+          )}
           <p className={`text-base font-medium ${out ? "text-destructive" : ""}`}>
             {out ? "نفدت الكمية" : `متوفر: ${offer.stock} ${offer.unit}`}
           </p>
