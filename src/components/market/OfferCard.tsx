@@ -90,7 +90,7 @@ export function OfferCard({
           </Button>
           <Button asChild size="xl" variant="whatsapp">
             <a href={whatsappLink(s.phone, offer.name, offer.unit)} target="_blank" rel="noopener" onClick={() => void recordProductEvent(offer.id, s.id, "contact")}>
-              <MessageCircle /> احجز عبر واتساب
+              <MessageCircle /> تواصل واتساب
             </a>
           </Button>
         </div>
