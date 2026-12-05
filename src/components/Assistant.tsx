@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 import { askAssistant } from "@/lib/assistant";
-import { formatSyp, formatUsd, intlPhone, whatsappLink, type Offer } from "@/lib/market";
+import { formatSyp, formatUsd, intlPhone, isProductAvailable, whatsappLink, type Offer } from "@/lib/market";
 
 type Message = {
   id: string;
@@ -346,7 +346,13 @@ export function Assistant() {
 
                 {m.offers && m.offers.length > 0 && (
                   <div className="w-full mt-2 space-y-2">
-                    {m.offers.map((offer) => (
+                    {m.offers.map((offer) => {
+                      // (N2 — v1.5.12): بطاقة المساعد تتبع مفتاح التوفر نفسه
+                      // (isProductAvailable: المبدّل + الكمية) الذي يتبعه البحث
+                      // وصفحة المنتج (OfferCard) — منتج نافد بلا أزرار طلب وبلا
+                      // سطر مخزون قديم. المتوفر لا يتغير سلوكه إطلاقاً.
+                      const out = !isProductAvailable(offer);
+                      return (
                       <div
                         key={offer.id}
                         className="rounded-xl border bg-card p-3 shadow-sm space-y-2 text-card-foreground"
@@ -354,6 +360,11 @@ export function Assistant() {
                         <div className="flex justify-between items-start">
                           <div>
                             <h4 className="font-bold text-sm">{offer.name}</h4>
+                            {out && (
+                              <span className="mt-1 inline-block rounded-full bg-destructive px-2 py-0.5 text-xs font-bold text-destructive-foreground">
+                                نافد — لا حجز حالياً
+                              </span>
+                            )}
                             <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                               <Store className="h-3 w-3" />
                               {offer.shop.name} ({offer.shop.owner_name})
@@ -370,29 +381,40 @@ export function Assistant() {
                             <MapPin className="h-3 w-3" />
                             {offer.shop.address}
                           </span>
-                          <span>المخزون: {offer.stock} {offer.unit}</span>
+                          {out ? (
+                            <span className="font-bold text-destructive">نافد</span>
+                          ) : (
+                            <span>المخزون: {offer.stock} {offer.unit}</span>
+                          )}
                         </div>
 
-                        <div className="flex gap-2 pt-1">
-                          <a
-                            href={`tel:+${intlPhone(offer.shop.phone)}`}
-                            className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 transition-colors"
-                          >
-                            <Phone className="h-3.5 w-3.5" />
-                            اتصل بالدكان
-                          </a>
-                          <a
-                            href={whatsappLink(offer.shop.phone, offer.name, offer.unit)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            احجز عبر واتساب
-                          </a>
-                        </div>
+                        {out ? (
+                          <p className="rounded-lg bg-muted p-2 text-center text-xs font-bold">
+                            نفدت الكمية — لا حجز حتى يعود التوفر
+                          </p>
+                        ) : (
+                          <div className="flex gap-2 pt-1">
+                            <a
+                              href={`tel:+${intlPhone(offer.shop.phone)}`}
+                              className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80 transition-colors"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              اتصل بالدكان
+                            </a>
+                            <a
+                              href={whatsappLink(offer.shop.phone, offer.name, offer.unit)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              احجز عبر واتساب
+                            </a>
+                          </div>
+                        )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
