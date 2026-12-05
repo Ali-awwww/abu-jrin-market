@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { CancelBookingButton } from "@/components/market/CancelBookingButton";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { availablePickupOptions, bookingLink, fetchOffers, fetchProduct, fetchShops, isProductExpired, isRebookGone, isShopTemporarilyClosed, pickupTimeToMs, rebookError } from "@/lib/market";
@@ -291,8 +292,16 @@ function BookingsPage() {
                 {b.status === "confirmed" && (
                   <Button size="sm" variant="outline" onClick={() => setStatus(b.id, b.serverId, "picked_up")}>تم الاستلام ✓</Button>
                 )}
+                {/* (F4 — v1.5.13): الإلغاء بحوار تأكيد — نقرة واحدة بلا تأكيد
+                    كانت تلغي حجزاً مؤكداً. */}
                 {(b.status === "pending" || b.status === "confirmed") && (
-                  <Button size="sm" variant="outline" onClick={() => setStatus(b.id, b.serverId, "cancelled")}>إلغاء الحجز</Button>
+                  <CancelBookingButton
+                    onConfirm={() => setStatus(b.id, b.serverId, "cancelled")}
+                    productName={b.productName}
+                    qty={b.qty}
+                    unit={b.unit}
+                    pickupTime={b.pickupTime}
+                  />
                 )}
               </div>
               {rescheduling === b.id && (

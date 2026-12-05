@@ -9,7 +9,8 @@ import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, isValidExpiryDate, isValidTimeHHMM, markProductRenewed, renewProduct, renewServerBlockedUntil, renewWaitLabel, setProductAvailable, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, hasUsdPrice, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, isValidExpiryDate, isValidTimeHHMM, markProductRenewed, renewProduct, renewServerBlockedUntil, renewWaitLabel, setProductAvailable, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
+import { CancelBookingButton } from "@/components/market/CancelBookingButton";
 import { fieldCls } from "@/lib/ui";
 
 export const Route = createFileRoute("/my-shop")({
@@ -198,44 +199,88 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
       {draft && <ProductForm draft={draft} shopId={shop.id} userId={userId} onDone={() => { setDraft(null); refresh(); }} />}
       <ul className="space-y-2">
         {products.data?.map((p) => (
-          <li key={p.id} className={`space-y-2 rounded-2xl border border-border bg-card p-3 shadow-soft ${p.visible ? "" : "opacity-60"}`}>
-            <div className="flex items-center gap-3">
-              {p.photoSrc ? <img src={p.photoSrc} alt="" className="size-16 rounded-xl object-cover" /> : <div className="flex size-16 items-center justify-center rounded-xl bg-secondary text-2xl">🧺</div>}
-              <div className="min-w-0 flex-1">
-                <p className="text-lg font-bold">{p.name} {!p.visible && <span className="text-sm">(مخفي)</span>}</p>
-                {p.description ? <p className="text-sm text-muted-foreground">{p.description}</p> : null}
-                <p className="text-base">
-                  {p.old_price_syp != null && p.old_price_syp > p.price_syp && (
-                    <span className="me-2 text-sm text-muted-foreground line-through">{formatSyp(p.old_price_syp)}</span>
-                  )}
-                  {formatSyp(p.price_syp)} · {formatUsd(p.price_usd)} / {p.unit}
-                </p>
-                <p className="text-sm text-muted-foreground">الكمية: {p.stock}{p.condition === "used" ? " · مستعمل" : ""}{p.expiry_date ? ` · ينتهي ${p.expiry_date}` : ""}</p>
-                <p className={`text-sm font-bold ${isProductAvailable(p) ? "text-muted-foreground" : "text-destructive"}`}>
-                  {isProductAvailable(p) ? "متوفر للمشترين" : "نافد حالياً — لا يظهر كمتاح للمشترين"}
-                </p>
-                {p.expiry_date && isExpiringSoon(p) && <p className="text-sm font-bold text-destructive">⏳ قارب على الانتهاء — خفّض سعره بدل رميه</p>}
-                {p.expiry_date && isProductExpired(p) && <p className="text-sm font-bold text-destructive">منتهٍ — مخفي عن المشترين حتى تحدّثه</p>}
-              </div>
-              <Button variant="outline" size="icon" className="size-12" aria-label="جدّد" title={renewServerBlockedUntil(p) != null ? `يمكنك تجديده مجدداً ${renewWaitLabel(renewServerBlockedUntil(p)!)}` : "جدّد المنتج — مرة في اليوم، يرفعه إلى أعلى «وصل حديثاً»"} disabled={!canRenewProduct(p.id) || renewServerBlockedUntil(p) != null} onClick={() => renew(p)}>
-                <RefreshCw />
-              </Button>
-              <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => startEdit(p)}>
-                <Pencil />
-              </Button>
-              <Button variant="outline" size="icon" className="size-12" aria-label={p.is_available === false ? "تعليم كمتوفر" : "تعليم كنافد"} title={p.is_available === false ? "المنتج نافد بالمبدّل — اضغط ليعرض كمتوفر" : "اضغط لتعليم المنتج كنافد (الكمية لا تتغير)"} onClick={() => toggleAvailability(p)}>
-                {p.is_available === false ? <PackageX /> : <PackageCheck />}
-              </Button>
-              <Button variant="outline" size="icon" className="size-12" aria-label={p.visible ? "إخفاء" : "إظهار"} onClick={() => toggle(p)}>
-                {p.visible ? <Eye /> : <EyeOff />}
-              </Button>
-              <DeleteProductButton product={p} shopId={shop.id} onDeleted={refresh} />
-            </div>
-            <PhotoReminder productId={p.id} updatedAt={p.updated_at} hasPhoto={!!p.photo_url} onUpdateNow={() => startEdit(p)} />
-          </li>
+          <MyShopProductCard
+            key={p.id}
+            product={p}
+            shopId={shop.id}
+            onRenew={renew}
+            onEdit={startEdit}
+            onToggleAvailability={toggleAvailability}
+            onToggleVisibility={toggle}
+            onDeleted={refresh}
+          />
         ))}
       </ul>
     </main>
+  );
+}
+
+/**
+ * بطاقة منتج في «دكاني» (182 — v1.5.13): صف نص كامل العرض فوقه، وصف
+ * إجراءات مستقل تحته. قبل هذا كانت الأزرار الخمسة في صف النص نفسه
+ * (صورة 64 + 5×48 + فجوات = 376 بكسل في 304 متاحة على عرض 360)
+ * فينهار عمود النص إلى ~صفر ويلتف السعر والتاريخ كلمةً كلمةً. السعر
+ * والتاريخ nowrap؛ والدولار مخفي حين يكون أقل من سنت (183).
+ */
+export function MyShopProductCard({ product: p, shopId, onRenew, onEdit, onToggleAvailability, onToggleVisibility, onDeleted }: {
+  product: Product & { photoSrc?: string | null };
+  shopId: string;
+  onRenew: (p: Product) => void;
+  onEdit: (p: Product) => void;
+  onToggleAvailability: (p: Product) => void;
+  onToggleVisibility: (p: Product) => void;
+  onDeleted: () => void;
+}) {
+  return (
+    <li className={`space-y-2 rounded-2xl border border-border bg-card p-3 shadow-soft ${p.visible ? "" : "opacity-60"}`}>
+      <div className="flex items-start gap-3">
+        {p.photoSrc ? <img src={p.photoSrc} alt="" className="size-16 shrink-0 rounded-xl object-cover" /> : <div className="flex size-16 shrink-0 items-center justify-center rounded-xl bg-secondary text-2xl">🧺</div>}
+        <div className="min-w-0 flex-1">
+          <p className="text-lg font-bold">{p.name} {!p.visible && <span className="text-sm">(مخفي)</span>}</p>
+          {p.description ? <p className="text-sm text-muted-foreground">{p.description}</p> : null}
+          <p className="text-base">
+            {p.old_price_syp != null && p.old_price_syp > p.price_syp && (
+              <span className="me-2 whitespace-nowrap text-sm text-muted-foreground line-through">{formatSyp(p.old_price_syp)}</span>
+            )}{" "}
+            {/* (181/183 — v1.5.13): كل سعر وحدة nowrap مستقلة؛ والدولار
+                مخفي حين يكون أقل من سنت، والوحدة تبقى ملتصقة بالسعر
+                الظاهر بلا «/» معلّقة ولا «$0.00». */}
+            {hasUsdPrice(p.price_usd) ? (
+              <>
+                <span className="whitespace-nowrap">{formatSyp(p.price_syp)}</span>{" "}
+                <span className="whitespace-nowrap">· {formatUsd(p.price_usd)} / {p.unit}</span>
+              </>
+            ) : (
+              <span className="whitespace-nowrap">{formatSyp(p.price_syp)} / {p.unit}</span>
+            )}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            الكمية: {p.stock}{p.condition === "used" ? " · مستعمل" : ""}{p.expiry_date ? <> · ينتهي <span className="whitespace-nowrap" dir="ltr">{p.expiry_date}</span></> : ""}
+          </p>
+          <p className={`text-sm font-bold ${isProductAvailable(p) ? "text-muted-foreground" : "text-destructive"}`}>
+            {isProductAvailable(p) ? "متوفر للمشترين" : "نافد حالياً — لا يظهر كمتاح للمشترين"}
+          </p>
+          {p.expiry_date && isExpiringSoon(p) && <p className="text-sm font-bold text-destructive">⏳ قارب على الانتهاء — خفّض سعره بدل رميه</p>}
+          {p.expiry_date && isProductExpired(p) && <p className="text-sm font-bold text-destructive">منتهٍ — مخفي عن المشترين حتى تحدّثه</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="icon" className="size-12" aria-label="جدّد" title={renewServerBlockedUntil(p) != null ? `يمكنك تجديده مجدداً ${renewWaitLabel(renewServerBlockedUntil(p)!)}` : "جدّد المنتج — مرة في اليوم، يرفعه إلى أعلى «وصل حديثاً»"} disabled={!canRenewProduct(p.id) || renewServerBlockedUntil(p) != null} onClick={() => onRenew(p)}>
+          <RefreshCw />
+        </Button>
+        <Button variant="outline" size="icon" className="size-12" aria-label="تعديل" onClick={() => onEdit(p)}>
+          <Pencil />
+        </Button>
+        <Button variant="outline" size="icon" className="size-12" aria-label={p.is_available === false ? "تعليم كمتوفر" : "تعليم كنافد"} title={p.is_available === false ? "المنتج نافد بالمبدّل — اضغط ليعرض كمتوفر" : "اضغط لتعليم المنتج كنافد (الكمية لا تتغير)"} onClick={() => onToggleAvailability(p)}>
+          {p.is_available === false ? <PackageX /> : <PackageCheck />}
+        </Button>
+        <Button variant="outline" size="icon" className="size-12" aria-label={p.visible ? "إخفاء" : "إظهار"} onClick={() => onToggleVisibility(p)}>
+          {p.visible ? <Eye /> : <EyeOff />}
+        </Button>
+        <DeleteProductButton product={p} shopId={shopId} onDeleted={onDeleted} />
+      </div>
+      <PhotoReminder productId={p.id} updatedAt={p.updated_at} hasPhoto={!!p.photo_url} onUpdateNow={() => onEdit(p)} />
+    </li>
   );
 }
 
@@ -629,8 +674,16 @@ function ShopBookings({ shopId }: { shopId: string }) {
                   <Button size="sm" variant="outline" onClick={() => setStatus(b.id, "no_show")}>لم يحضر</Button>
                 </>
               )}
+              {/* (F4 — v1.5.13): الإلغاء بحوار تأكيد — نقرة واحدة بلا تأكيد
+                  كانت تلغي حجزاً مؤكداً. */}
               {(b.status === "pending" || b.status === "confirmed") && (
-                <Button size="sm" variant="outline" onClick={() => setStatus(b.id, "cancelled")}>إلغاء الحجز</Button>
+                <CancelBookingButton
+                  onConfirm={() => setStatus(b.id, "cancelled")}
+                  productName={b.product_name}
+                  qty={b.qty}
+                  unit={b.unit}
+                  pickupTime={b.pickup_time}
+                />
               )}
             </div>
           </li>

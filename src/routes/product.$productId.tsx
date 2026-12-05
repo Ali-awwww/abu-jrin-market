@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
-  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingFreshStockError, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
+  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingFreshStockError, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, hasUsdPrice, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
 } from "@/lib/market";
 import {
   checkRestocked, insertBookingRowOnServer, isFavoriteProduct, isOnWaitlist, loadBookings, saveBooking, toggleFavoriteProduct, toggleWaitlistProduct,
@@ -214,7 +214,22 @@ function ProductPage() {
           السعر قبل الخصم: <span className="line-through">{formatSyp(o.old_price_syp)}</span> · الآن {formatSyp(o.price_syp)}
         </p>
       )}
-      <p className="text-lg font-extrabold text-primary">{formatSyp(o.price_syp)} · {formatUsd(o.price_usd)} / {o.unit}</p>
+      {/* (183 — v1.5.13): الدولار مخفي حين يكون أقل من سنت؛ وكل سعر وحدة
+          nowrap مستقلة (السطر يلتف بين الوحدات فقط)، والوحدة تبقى
+          ملتصقة بالسعر الظاهر، بلا «/» معلّقة ولا «$0.00». */}
+      <p className="text-lg font-extrabold text-primary">
+        {o.old_price_syp != null && o.old_price_syp > o.price_syp && (
+          <span className="me-2 whitespace-nowrap text-base font-normal text-muted-foreground line-through">{formatSyp(o.old_price_syp)}</span>
+        )}{" "}
+        {hasUsdPrice(o.price_usd) ? (
+          <>
+            <span className="whitespace-nowrap">{formatSyp(o.price_syp)}</span>{" "}
+            <span className="whitespace-nowrap">· {formatUsd(o.price_usd)} / {o.unit}</span>
+          </>
+        ) : (
+          <span className="whitespace-nowrap">{formatSyp(o.price_syp)} / {o.unit}</span>
+        )}
+      </p>
       {isOwner && (
         <PhotoReminder productId={o.id} updatedAt={o.updated_at} hasPhoto={!!o.photo_url} onUpdateNow={() => navigate({ to: "/my-shop" })} />
       )}

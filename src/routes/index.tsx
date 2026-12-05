@@ -10,7 +10,7 @@ import { ProductImage } from "@/components/market/ProductImage";
 import { useBuyerLocation } from "@/components/market/useLocation";
 import { useAuth } from "@/lib/auth";
 import {
-  CATEGORIES, cacheAgeLabel, cheapestToday, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
+  CATEGORIES, cacheAgeLabel, cheapestToday, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, hasUsdPrice, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
 } from "@/lib/market";
 import { checkFollowedShopNewProducts, checkReopenedShops, isComfortableView, loadFavorites } from "@/lib/local";
 
@@ -40,13 +40,19 @@ function OfferMiniCard({ o }: { o: Offer }) {
     >
       <ProductImage src={(o as Offer & { photoSrc?: string | null }).photoSrc} alt={o.name} className="h-24 w-full rounded-xl object-cover" />
       <p className="text-xl font-bold">{o.name}</p>
+      {/* (181/183 — v1.5.13): كل سعر وحدة nowrap مستقلة؛ وبلا دولار تُلحَق
+          الوحدة بالليرة فلا تضيع، وبلا فاصل معلّق. */}
       <p className="text-lg font-extrabold text-primary">
         {o.old_price_syp != null && o.old_price_syp > o.price_syp && (
-          <span className="me-2 text-sm font-normal text-muted-foreground line-through">{formatSyp(o.old_price_syp)}</span>
-        )}
-        {formatSyp(o.price_syp)}
+          <span className="me-2 whitespace-nowrap text-sm font-normal text-muted-foreground line-through">{formatSyp(o.old_price_syp)}</span>
+        )}{" "}
+        <span className="whitespace-nowrap">{formatSyp(o.price_syp)}</span>
+        {!hasUsdPrice(o.price_usd) && <span className="whitespace-nowrap text-base font-semibold text-muted-foreground"> / {o.unit}</span>}
       </p>
-      <p className="text-base text-muted-foreground">{formatUsd(o.price_usd)} / {o.unit}</p>
+      {/* (183 — v1.5.13): سطر الدولار مخفي كله حين يكون أقل من سنت واحد. */}
+      {hasUsdPrice(o.price_usd) && (
+        <p className="whitespace-nowrap text-base text-muted-foreground">{formatUsd(o.price_usd)} / {o.unit}</p>
+      )}
       <p className="mt-1 text-sm font-medium">🏪 {o.shop.name}</p>
       <DemoBadge show={o.shop.is_demo} />
     </Link>

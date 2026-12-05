@@ -129,7 +129,11 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <div className={`mx-auto min-h-screen max-w-xl pb-24 ${comfortable ? "comfortable-view" : ""}`}>
+      {/* (185 — v1.5.13): الحشوة السفلية 160 بكسل (pb-40) بدل 96: زر
+          المساعد العائم يجلس الآن في 96–144 بكسل فوق الأسفل، فعند أقصى
+          تمرير تنتهي آخر بطاقة عند 160 بكسل فوق الأسفل — فوق الزر بلا
+          تغطية. شريط التنقل نفسه ~68 بكسل، فتبقى فجوة تحته. */}
+      <div className={`mx-auto min-h-screen max-w-xl pb-40 ${comfortable ? "comfortable-view" : ""}`}>
         <Outlet />
       </div>
       <UpdateBanner />

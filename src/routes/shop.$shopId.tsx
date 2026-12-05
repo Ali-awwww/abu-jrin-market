@@ -9,7 +9,7 @@ import { OpenBadge } from "@/components/market/OpenBadge";
 import { DemoBadge } from "@/components/market/DemoBadge";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { directionsLink, fetchShop, fetchShopProducts, formatSyp, formatUsd, hoursLabel, intlPhone, isProductAvailable, isShopTemporarilyClosed } from "@/lib/market";
+import { directionsLink, fetchShop, fetchShopProducts, formatSyp, formatUsd, hasUsdPrice, hoursLabel, intlPhone, isProductAvailable, isShopTemporarilyClosed } from "@/lib/market";
 import { isFavoriteShop, isFollowingShop, toggleFavoriteShop, toggleFollowShop, toggleOpenAlert, wantsOpenAlert } from "@/lib/local";
 
 const REPORT_REASONS = ["سعر خادع", "الصورة ليست للمنتج", "الدكان مغلق نهائياً", "غير ذلك"] as const;
@@ -135,9 +135,19 @@ function ShopPage() {
                 <p className="text-lg font-bold">{p.name} <DemoBadge show={s.is_demo} /></p>
                 <p className="text-lg font-extrabold text-primary">
                   {p.old_price_syp != null && p.old_price_syp > p.price_syp && (
-                    <span className="me-2 text-sm font-normal text-muted-foreground line-through">{formatSyp(p.old_price_syp)}</span>
+                    <span className="me-2 whitespace-nowrap text-sm font-normal text-muted-foreground line-through">{formatSyp(p.old_price_syp)}</span>
+                  )}{" "}
+                  {/* (183 — v1.5.13): الدولار مخفي حين يكون أقل من سنت؛ وكل
+                      سعر وحدة nowrap مستقلة، والوحدة تبقى ملتصقة بالسعر
+                      الظاهر، بلا «/» معلّقة ولا «$0.00». */}
+                  {hasUsdPrice(p.price_usd) ? (
+                    <>
+                      <span className="whitespace-nowrap">{formatSyp(p.price_syp)}</span>{" "}
+                      <span className="whitespace-nowrap">· <span className="text-muted-foreground">{formatUsd(p.price_usd)}</span> / {p.unit}</span>
+                    </>
+                  ) : (
+                    <span className="whitespace-nowrap">{formatSyp(p.price_syp)} / {p.unit}</span>
                   )}
-                  {formatSyp(p.price_syp)} · <span className="text-muted-foreground">{formatUsd(p.price_usd)}</span> / {p.unit}
                 </p>
                 <p className={!isProductAvailable(p) ? "text-destructive" : "text-muted-foreground"}>{!isProductAvailable(p) ? "نفدت الكمية" : `متوفر: ${p.stock} ${p.unit}`}</p>
               </div>
