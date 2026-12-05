@@ -3,13 +3,24 @@
 // - tanstackStart بوضع SPA ليُبنى التطبيق كملفات ثابتة (GitHub Pages + Capacitor).
 // - viteReact و tailwindcss (Tailwind v4) و tsConfigPaths للاسم المستعار @.
 // منطق التطبيق نفسه لم يتغيّر؛ هذا إعداد البناء فقط.
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import tsConfigPaths from "vite-tsconfig-paths";
 
+// (132 — v1.5.13): package.json مصدر الحقيقة الوحيد للإصدار —
+// يُقرأ هنا وقت البناء ويُحقن كسلسلة عبر define، فلا نص إصدار
+// مكتوب يدوياً في كود العميل ولا استيراد لملف package.json كله.
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
+  version: string;
+};
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   plugins: [
     tanstackStart({
       spa: {
