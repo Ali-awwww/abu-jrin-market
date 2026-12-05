@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { availablePickupOptions, bookingLink, fetchOffers, fetchProduct, fetchShops, isProductExpired, isShopTemporarilyClosed, pickupTimeToMs, rebookError } from "@/lib/market";
+import { availablePickupOptions, bookingLink, fetchOffers, fetchProduct, fetchShops, isProductExpired, isRebookGone, isShopTemporarilyClosed, pickupTimeToMs, rebookError } from "@/lib/market";
 import {
-  applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, BOOKING_STATUS_LABEL, loadBookings, mergeServerBookingStatuses, persistBookings, retryOrphanBookings, upcomingBookingReminders,
+  applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, BOOKING_STATUS_LABEL, insertBookingRowOnServer, loadBookings, mergeServerBookingStatuses, newRebookBooking, persistBookings, retryOrphanBookings, saveBooking, upcomingBookingReminders,
   type BookingStatus, type LocalBooking, type ServerBookingRow,
 } from "@/lib/local";
 
@@ -138,7 +138,10 @@ function BookingsPage() {
           if (!row) continue;
           const timePending =
             b.originalPickupTime != null &&
-            row.pickup_time === b.originalPickupTime &&
+            // (O1 — v1.5.12): وقت الصف NULL يُعامَل كقديم أيضاً —
+            // صف بلا وقت لا يمكن أن يكون أحدث من التغيير المحلي،
+            // فيُدفع الموعد الجديد إليه بدل أن يبقى معلَّقاً للأبد.
+            (row.pickup_time == null || row.pickup_time === b.originalPickupTime) &&
             b.pickupTime !== row.pickup_time;
           if (!timePending && !b.statusUnsynced) continue;
           const serverId = b.serverId;
@@ -203,18 +206,25 @@ function BookingsPage() {
   }
 
   async function rebook(b: LocalBooking) {
-    const offer = (offers.data ?? []).find((o) => o.id === b.productId);
     const shop = (shops.data ?? []).find((s) => s.id === b.shopId);
-    // N10: منتج منتهٍ مصفّى من fetchOffers فلا يصل كعرض — عند غيابه
-    // نجلبه مباشرة لنميّز «منتهٍ» عن «غير متاح» في الرسالة.
+    // (119 — v1.5.12): مخزون طازج قبل إنشاء حجز جديد — نعيد جلب
+    // المنتج؛ عند الفشل (بلا اتصال) يُعتمد العرض المخزّن كما قبل،
+    // وعند غياب المنتج أصلاً (أُزيل/أُخفي) يُرفض برسالة عامة أدناه.
+    // منتج منتهٍ مصفّى من fetchOffers فلا يصل كعرض — عند غيابه
+    // نميّز «منتهٍ» عن «غير متاح» في الرسالة عبر الجلب الطازج.
+    let offer = (offers.data ?? []).find((o) => o.id === b.productId);
     let expired = false;
-    if (!offer) {
-      try {
-        const p = await fetchProduct(b.productId);
-        expired = !!p && isProductExpired(p);
-      } catch {
-        // يبقى الخطأ العام.
+    try {
+      const fresh = await fetchProduct(b.productId);
+      if (fresh) {
+        offer = fresh;
+        expired = isProductExpired(fresh);
+      } else {
+        offer = undefined;
       }
+    } catch {
+      // بلا اتصال: يُعتمد العرض المخزّن؛ والمنتهي بلا عرض يُرفض
+      // برسالة عامة (كان التمييز يتطلب اتصالاً أيضاً).
     }
     // قبل فتح واتساب: الوجود، ثم النفاد، ثم الإغلاق المؤقت، ثم الكمية (D2/D3).
     const err = rebookError(offer, shop, b.qty, expired);
@@ -222,8 +232,25 @@ function BookingsPage() {
       toast.error(err);
       return;
     }
+    // (118 — v1.5.12): إعادة الحجز تنشئ حجزاً جديداً عبر المسار
+    // المسجَّل نفسه (saveBooking + إدخال خادم بمفتاح عدم تكرار
+    // جديد — انظر insertBookingRowOnServer) ثم تفتح واتساب؛ فشل
+    // الإدخال لا يمنع واتساب — الحجز الجديد يتيم وتُعاد محاولته
+    // عند فتح «حجوزاتي» (S2) بمفتاحه فلا يتكرر. نقرة ثانية على
+    // «أعد الحجز» تنشئ حجزاً ثانياً مستقلاً — كما الحجز مرتين من
+    // صفحة المنتج — ولكل منهما مفتاحه فلا يندمجان أبداً.
+    const local = saveBooking(newRebookBooking(b));
+    refresh();
+    void (async () => {
+      const outcome = await insertBookingRowOnServer(local, user?.id ?? null);
+      if (!outcome) return;
+      const patch = "serverId" in outcome ? { serverId: outcome.serverId } : { serverSynced: true };
+      const next = loadBookings().map((x) => (x.id === local.id ? { ...x, ...patch } : x));
+      persistBookings(next);
+      setList(next);
+    })();
     window.open(bookingLink(shop!.phone, offer!.name, offer!.unit, b.qty, b.pickupTime), "_blank", "noopener");
-    toast.success("أُعيد إرسال الحجز واتساب — بانتظار تأكيد صاحب الدكان");
+    toast.success("تم حفظ الحجز الجديد في «حجوزاتي» — أرسل رسالة واتساب ليؤكده صاحب الدكان");
   }
 
   return (
@@ -240,7 +267,10 @@ function BookingsPage() {
       <ul className="space-y-3">
         {displayList.map((b) => {
           const offer = (offers.data ?? []).find((o) => o.id === b.productId);
-          const gone = offer !== undefined && offer.stock <= 0;
+          // (N1 — v1.5.12): النافد = مبدّل التوفر مغلق أو الكمية صفر —
+          // كان `offer.stock <= 0` وحده يُبقي زر إعادة الحجز مفعّلاً
+          // لمنتج أطفأ صاحبه زر «متوفر» مع مخزون > 0.
+          const gone = isRebookGone(offer);
           // زر إعادة الحجز معطَّل أيضاً عند الإغلاق المؤقت (D2) — مثل بطاقة المنتج.
           const shopOf = (shops.data ?? []).find((s) => s.id === b.shopId);
           const shopClosed = shopOf ? isShopTemporarilyClosed(shopOf) : false;
@@ -260,6 +290,9 @@ function BookingsPage() {
                 )}
                 {b.status === "confirmed" && (
                   <Button size="sm" variant="outline" onClick={() => setStatus(b.id, b.serverId, "picked_up")}>تم الاستلام ✓</Button>
+                )}
+                {(b.status === "pending" || b.status === "confirmed") && (
+                  <Button size="sm" variant="outline" onClick={() => setStatus(b.id, b.serverId, "cancelled")}>إلغاء الحجز</Button>
                 )}
               </div>
               {rescheduling === b.id && (

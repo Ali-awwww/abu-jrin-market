@@ -601,14 +601,21 @@ function ShopBookings({ shopId }: { shopId: string }) {
     qc.invalidateQueries({ queryKey: ["shop-bookings"] });
   }
   const list = bookings.data ?? [];
+  // (120 — v1.5.12): الملغاة مخفية من قائمة العمل النشطة — يبقى
+  // عددها سطراً واحداً فلا يظن المالك أن القائمة فارغة منها.
+  const active = list.filter((b) => b.status !== "cancelled");
+  const cancelledCount = list.length - active.length;
   return (
     <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
       <h2 className="text-xl font-bold">📋 حجوزات دكانك</h2>
       <p className="text-base text-muted-foreground">أكّد الحجز في واتساب أولاً ثم حدّث حالته هنا — يراها المشتري في «حجوزاتي».</p>
+      {cancelledCount > 0 && (
+        <p className="text-base text-muted-foreground">حجوزات ملغاة (مخفية من هذه القائمة): {cancelledCount}</p>
+      )}
       {bookings.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
       {!bookings.isLoading && list.length === 0 && <p className="text-muted-foreground">لا حجوزات بعد.</p>}
       <ul className="space-y-2">
-        {list.map((b) => (
+        {active.map((b) => (
           <li key={b.id} className="space-y-2 rounded-xl border border-border p-3">
             <p className="text-lg font-bold">{b.qty} {b.unit} {b.product_name} — {b.pickup_time}</p>
             <p className="text-base text-muted-foreground">الحالة: {BOOKING_STATUS_LABEL[b.status]}</p>
@@ -621,6 +628,9 @@ function ShopBookings({ shopId }: { shopId: string }) {
                   <Button size="sm" onClick={() => setStatus(b.id, "picked_up")}>تم الاستلام</Button>
                   <Button size="sm" variant="outline" onClick={() => setStatus(b.id, "no_show")}>لم يحضر</Button>
                 </>
+              )}
+              {(b.status === "pending" || b.status === "confirmed") && (
+                <Button size="sm" variant="outline" onClick={() => setStatus(b.id, "cancelled")}>إلغاء الحجز</Button>
               )}
             </div>
           </li>

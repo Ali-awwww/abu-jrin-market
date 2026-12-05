@@ -10,10 +10,10 @@ import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
-  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
+  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingFreshStockError, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
 } from "@/lib/market";
 import {
-  checkRestocked, isFavoriteProduct, isOnWaitlist, loadBookings, saveBooking, toggleFavoriteProduct, toggleWaitlistProduct,
+  checkRestocked, insertBookingRowOnServer, isFavoriteProduct, isOnWaitlist, loadBookings, saveBooking, toggleFavoriteProduct, toggleWaitlistProduct,
 } from "@/lib/local";
 
 export const Route = createFileRoute("/product/$productId")({
@@ -128,7 +128,7 @@ function ProductPage() {
     toast.success("وصل بلاغك إلى الإدارة — قيد المراجعة");
   }
 
-  function book() {
+  async function book() {
     if (tempClosed || out) return;
     const p = o;
     if (!p) return;
@@ -137,6 +137,21 @@ function ProductPage() {
     const qtyErr = bookingQtyError(n, p.stock, p.unit);
     if (qtyErr) {
       toast.error(qtyErr);
+      return;
+    }
+    // (119 — v1.5.12): مخزون طازج لحظة الحجز — نعيد قراءة المنتج
+    // قبل الحفظ؛ فشل القراءة (بلا اتصال) يُبقي الفحص المخزّن أعلاه
+    // ويُحفظ الحجز محلياً كالمعتاد، أما المنتج النافد طازجاً أو
+    // المُزال فيُرفض برسالة عربية قبل أي حفظ أو واتساب.
+    let fresh: Awaited<ReturnType<typeof fetchProduct>> | undefined;
+    try {
+      fresh = await fetchProduct(p.id);
+    } catch {
+      fresh = undefined;
+    }
+    const freshErr = bookingFreshStockError(fresh, n, p.unit);
+    if (freshErr) {
+      toast.error(freshErr);
       return;
     }
     // الطابع الزمني الحقيقي للاستلام يُحفظ مع التسمية العربية (D1).
@@ -160,20 +175,8 @@ function ProductPage() {
     // وسياسة القراءة لا تغطي صفوف الضيوف، فـ RETURNING يُسقط الإدخال
     // كله بخرق RLS ولا يُنشأ الصف أبداً — والخطأ كان يُتجاهل بصمت.
     // الضيف يُدخل الآن بلا select ويُعلَّم synced؛ المسجَّل يحتفظ
-    // بـ select ليُختم serverId.)
+    // بـ select ليُختم serverId. — انظر insertBookingRowOnServer.)
     void (async () => {
-      const row = {
-        product_id: p.id,
-        shop_id: p.shop_id,
-        buyer_id: user?.id ?? null,
-        product_name: p.name,
-        qty: n,
-        unit: p.unit,
-        pickup_time: pickup,
-        pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null,
-        status: "pending",
-        client_key: local.clientKey ?? local.id,
-      };
       const mark = (patch: Partial<typeof local>) => {
         const all = loadBookings().map((x) => (x.id === local.id ? { ...x, ...patch } : x));
         try {
@@ -182,13 +185,9 @@ function ProductPage() {
           // تجاهل.
         }
       };
-      if (user) {
-        const { data } = await supabase.from("bookings").insert(row).select("id").maybeSingle();
-        if (data?.id) mark({ serverId: data.id as string });
-        return;
-      }
-      const { error } = await supabase.from("bookings").insert(row);
-      if (!error) mark({ serverSynced: true });
+      const outcome = await insertBookingRowOnServer(local, user?.id ?? null);
+      if (!outcome) return;
+      mark("serverId" in outcome ? { serverId: outcome.serverId } : { serverSynced: true });
     })();
     window.open(bookingLink(p.shop.phone, p.name, p.unit, n, pickup), "_blank", "noopener");
     toast.success("تم حفظ الحجز في «حجوزاتي» — أرسل رسالة واتساب ليؤكده صاحب الدكان");
