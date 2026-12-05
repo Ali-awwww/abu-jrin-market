@@ -343,7 +343,15 @@ export function nearestId(offers: Offer[], from: [number, number]) {
 }
 
 export const formatSyp = (n: number) => `${Math.round(n).toLocaleString("ar-SY")} ل.س`;
-export const formatUsd = (n: number) => `$${Number(n).toFixed(2)}`;
+/**
+ * سعر الدولار (183 — v1.5.13): يُخفى حين يكون أقل من سنت واحد —
+ * الحقل الفارغ يُخزَّن صفراً (my-shop:360) فكان صفره يظهر «$0.00»
+ * كأن السعر صفر. لا تحويل ولا سعر صرف هنا إطلاقاً: القيمة يدخلها
+ * المالك يدوياً، فالإخفاء عرضٌ فقط. القيم غير الرقمية تُخفى أيضاً.
+ */
+export const formatUsd = (n: number) => (Number(n) >= 0.01 ? `$${Number(n).toFixed(2)}` : "");
+/** هل للمنتج سعر دولار يُعرض (183 — v1.5.13): سنت واحد فأكثر. */
+export const hasUsdPrice = (n: number) => Number(n) >= 0.01;
 
 export function intlPhone(phone: string) {
   let d = phone.replace(/\D/g, "");

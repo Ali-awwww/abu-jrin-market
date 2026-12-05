@@ -7,10 +7,14 @@
 // ويرجع null ولا يوقف التطبيق أبداً.
 
 /**
- * الإصدار الحالي للتطبيق — يجب رفعه مع كل إصدار جديد
- * (في package.json وفي سير عمل بناء الأندرويد).
+ * الإصدار الحالي للتطبيق (132 — v1.5.13): يُشتق من package.json —
+ * يُحقَن وقت البناء عبر Vite `define` (__APP_VERSION__، انظر
+ * vite.config.ts وvitest.config.ts)، فرفع واحد في package.json
+ * يكفي ولا نص إصدار مكتوب يدوياً هنا. لا تستورد package.json في
+ * كود العميل إطلاقاً: هذا يضمّ الملف كله في حزمة التطبيق.
  */
-export const CURRENT_VERSION = "1.5.12";
+declare const __APP_VERSION__: string;
+export const CURRENT_VERSION = __APP_VERSION__;
 
 /** اسم المستودع كما يظهر في واجهة آخر الإصدارات. */
 export const REPO_NAME = "abu-jrin-market";
