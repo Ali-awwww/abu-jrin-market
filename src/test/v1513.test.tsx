@@ -205,7 +205,9 @@ describe("v1.5.13 — single source of version (132)", () => {
       version: string;
     };
     expect(CURRENT_VERSION).toBe(pkg.version);
-    expect(CURRENT_VERSION).toBe("1.5.13");
+    // (v1.5.14): القفل الحرفي للإصدار الحالي يعيش في ملف اختبار أحدث
+    // دورة (v1514.test.tsx) — هذا الملف يثبت الآلية فقط، فلا يفشل
+    // عند رفع الإصدار في دورة لاحقة.
   });
 
   it("updateCheck.ts derives the version from the build define, not a hand-typed string", () => {
