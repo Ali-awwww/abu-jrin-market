@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { MapBox } from "@/components/market/MapBox";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/lib/auth";
+import { useMyShop } from "@/lib/shop-owner";
+import { loadDebts } from "@/lib/local";
+import { shopTotals } from "@/lib/debts";
 import { CATEGORIES, categoryByName, categoryDescription, UNITS, canRenewProduct, deleteProduct, formatSyp, formatUsd, hasUsdPrice, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, isValidExpiryDate, isValidTimeHHMM, markProductRenewed, renewProduct, renewServerBlockedUntil, renewWaitLabel, setProductAvailable, setProductVisible, withPhotoUrls, type Product, type Shop } from "@/lib/market";
 import { CancelBookingButton } from "@/components/market/CancelBookingButton";
 import { fieldCls } from "@/lib/ui";
@@ -28,15 +30,8 @@ export const Route = createFileRoute("/my-shop")({
 });
 
 function MyShop() {
-  const { user, loading } = useAuth();
-  const shop = useQuery({
-    queryKey: ["my-shop", user?.id],
-    enabled: !!user,
-    queryFn: async () => {
-      const { data } = await supabase.from("shops").select("*").eq("owner_id", user!.id).maybeSingle();
-      return (data as Shop | null) ?? null;
-    },
-  });
+  // (v1.5.14): الاستعلام نفسه، مستخرجاً إلى useMyShop — بلا تغيير سلوك.
+  const { user, loading, shop } = useMyShop();
   if (loading || (user && shop.isLoading)) return <p className="p-6 text-center text-xl">جارِ التحميل...</p>;
   if (!user)
     return (
@@ -68,7 +63,8 @@ function MyShop() {
   return <Dashboard shop={shop.data} userId={user.id} />;
 }
 
-function RegisterShop({ userId }: { userId: string }) {
+/** تسجيل دكان جديد — يُعاد استخدامه في مسار /debts لحارس الملكية نفسه. */
+export function RegisterShop({ userId }: { userId: string }) {
   const qc = useQueryClient();
   const [f, setF] = useState({ name: "", owner_name: "", phone: "", address: "", open_time: "08:00", close_time: "21:00" });
   const [pin, setPin] = useState<[number, number] | null>(null);
@@ -193,6 +189,7 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
       <ShopStats shopId={shop.id} products={products.data ?? []} />
       <ShopBookings shopId={shop.id} />
       <ShopWaitlist shopId={shop.id} products={products.data ?? []} />
+      <DebtsSummaryCard />
       {!draft && (
         <Button size="xl" className="w-full" onClick={() => setDraft(empty)}><Plus /> إضافة منتج</Button>
       )}
@@ -212,6 +209,38 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
         ))}
       </ul>
     </main>
+  );
+}
+
+/**
+ * بطاقة ملخص «دفتر الديون» (v1.5.14): إجمالي المستحق + عدد الزبائن
+ * المدينين + عدد المتأخرين 30 يوماً فأكثر، مع رابط إلى /debts.
+ * تظهر فقط داخل Dashboard — أي لدكان معتمَد حصراً — فهي محجوبة
+ * تلقائياً عن غير المالكين وعن الدكان قيد الانتظار والمرفوض.
+ * البيانات محلية على الجهاز؛ تُقرأ هنا للعرض فقط.
+ */
+function DebtsSummaryCard() {
+  const [doc] = useState(() => loadDebts());
+  const t = shopTotals(doc);
+  return (
+    <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <h2 className="text-xl font-bold">📒 دفتر الديون</h2>
+      {t.totalOutstanding > 0 ? (
+        <>
+          <p className="text-lg">
+            إجمالي المبالغ المستحقة على الزبائن:{" "}
+            <span className="whitespace-nowrap font-bold">{formatSyp(t.totalOutstanding)}</span>
+          </p>
+          <p className="text-base text-muted-foreground">
+            زبائن مدينون: {t.debtorCount} · متأخرون 30 يوماً فأكثر: {t.overdue30Count}
+          </p>
+        </>
+      ) : (
+        <p className="text-base text-muted-foreground">لا مبالغ مستحقة — دفترك صافٍ.</p>
+      )}
+      <p className="text-sm text-muted-foreground">البيانات على جهازك فقط — صدّر نسخة احتياطية من صفحة الدفتر.</p>
+      <Button asChild size="xl" className="w-full"><Link to="/debts">فتح دفتر الديون</Link></Button>
+    </section>
   );
 }
 
