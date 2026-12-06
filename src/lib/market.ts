@@ -367,6 +367,16 @@ export function whatsappLink(phone: string, product: string, unit: string, qty =
 }
 
 /**
+ * رابط تذكير بدين (دفتر الديون — v1.5.14): رسالة مهذبة محايدة إلى
+ * واتساب الزبون بالمبلغ المتبقي عليه بالليرة الجديدة. يُعرض الزر
+ * فقط حين يكون المستحق أكبر من صفر والهاتف صالحاً.
+ */
+export function debtReminderLink(phone: string, customerName: string, totalNewLira: number, shopName: string): string {
+  const msg = `السلام عليكم ${customerName}، هذا تذكير لطيف من دكان ${shopName}: المبلغ المتبقي عليك ${formatSyp(totalNewLira)}. يمكنك الدفع نقداً عند زيارتك للدكان. شكراً لك.`;
+  return `https://wa.me/${intlPhone(phone)}?text=${encodeURIComponent(msg)}`;
+}
+
+/**
  * رسالة حجز للاستلام (81): المنتج والكمية ووقت الاستلام، مع تذكير أن
  * الدفع نقد عند الاستلام فقط. يرسلها المشتري عبر واتساب؛ تأكيد المالك
  * يأتي في المحادثة نفسها، والحالة تُسجَّل في جدول bookings (103).

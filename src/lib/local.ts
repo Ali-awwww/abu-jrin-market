@@ -2,10 +2,14 @@
 // كل شيء هنا يعمل دون اتصال ودون خادم؛ الخادم يُستخدم فقط حيث يلزم
 // أن يرى الطرف الآخر البيانات (قائمة الانتظار والبلاغات والإحصائيات
 // والحجوزات المسجلة — انظر market.ts وملفات الصفحات).
-// لا أرقام هواتف ولا بيانات شخصية تُخزَّن هنا أبداً.
+// بيانات دفتر الديون (أسماء وأرقام زبائن — بأمر علي نفسه) استثناء
+// واحد مقصود: تبقى على هذا الجهاز فقط ولا تُرسل إلى أي خادم أبداً،
+// ولا تُضمَّن في أي حمولة خادم ولا في أي تقرير.
+// لا أرقام هواتف ولا بيانات شخصية أخرى تُخزَّن هنا أبداً.
 
 import { supabase } from "@/integrations/supabase/client";
 import { isProductAvailable, MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
+import { emptyDebtsDoc, validateDebtsDoc, type DebtsDoc } from "./debts";
 
 const PREFIX = "abu-jrin-";
 
@@ -826,4 +830,33 @@ export function upcomingBookingReminders(now: number = Date.now(), list: LocalBo
     const t = resolvePickupTime(b);
     return t != null && t > now && t - now <= 2 * 3600_000;
   });
+}
+
+/* ---------- دفتر الديون — محلي فقط (v1.5.14) ---------- */
+
+// الوثيقة كاملة (زبائن + فواتير + دفعات) تحت مفتاح واحد "debts"،
+// على نمط الحجوزات (loadBookings/saveBooking/persistBookings).
+// البيانات على هذا الجهاز فقط ولا تُرسل إلى أي خادم أبداً.
+
+/** يقرأ وثيقة الديون؛ أي محتوى فاسد أو بصيغة خاطئة يرجع دفتراً فارغاً. */
+export function loadDebts(): DebtsDoc {
+  const raw = readJson<DebtsDoc | null>("debts", null);
+  if (raw == null) return emptyDebtsDoc();
+  try {
+    return validateDebtsDoc(raw);
+  } catch {
+    return emptyDebtsDoc();
+  }
+}
+
+/** يكتب وثيقة ديون كاملة بعد التحقق منها؛ وثيقة غير صالحة مرفوضة قبل أي كتابة. */
+export function saveDebts(doc: DebtsDoc): DebtsDoc {
+  const valid = validateDebtsDoc(doc);
+  writeJson("debts", valid);
+  return valid;
+}
+
+/** يكتب وثيقة ديون كاملة في localStorage (للاستعادة بعد تأكيد المستخدم). */
+export function persistDebts(doc: DebtsDoc): void {
+  writeJson("debts", doc);
 }
