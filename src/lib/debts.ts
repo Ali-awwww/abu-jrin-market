@@ -1,4 +1,4 @@
-// دفتر الديون (v1.5.14) — منطق نقي فقط: بلا React وبلا Supabase وبلا
+// دفتر الديون (v1.5.15) — منطق نقي فقط: بلا React وبلا Supabase وبلا
 // localStorage مباشرةً. كل البيانات على هذا الجهاز فقط ولا تُرسل إلى
 // أي خادم أبداً (انظر local.ts). المبالغ بالليرة الجديدة، أعداد صحيحة
 // أكبر من صفر، بلا كسور أبداً.
@@ -17,6 +17,7 @@ export type DebtCustomer = {
   name: string; // مقصوص الفراغات، غير فارغ، ≤ 60 حرفاً
   phone: string; // مخزَّن بصيغة intlPhone: `963…` فقط
   createdAt: number;
+  archivedAt?: number; // v1.5.15: لحظة الأرشفة — زبون مسدَّد مخفي من القائمة النشطة فقط
 };
 
 export type DebtInvoice = {
@@ -68,6 +69,53 @@ export function toNewLira(oldAmount: number): number {
   if (!Number.isFinite(oldAmount) || oldAmount <= 0)
     throw new RangeError("أدخل مبلغاً أكبر من صفر");
   return Math.round(oldAmount / OLD_LIRA_PER_NEW);
+}
+
+/** رسالة الرفض الموحدة لمبلغ قديم أقل من 50 ليرة (إصلاح م1 — v1.5.15). */
+export const OLD_LT_50_MESSAGE = "المبلغ القديم أقل من 50 ليرة — لا يساوي ليرة جديدة واحدة";
+
+/**
+ * يحوّل مبلغاً قديماً إلى الجديدة مع رفض 1–49 برسالة واضحة (م1):
+ * 49 قديمة = 0 جديدة بالتقريب، فلا معنى لحفظها ولا لعرض «= ٠ جديدة».
+ */
+export function convertOldAmount(oldAmount: number): number {
+  if (!Number.isFinite(oldAmount) || oldAmount <= 0)
+    throw new RangeError("أدخل مبلغاً أكبر من صفر");
+  if (oldAmount < 50) throw new RangeError(OLD_LT_50_MESSAGE);
+  return toNewLira(oldAmount);
+}
+
+/* ---------- تطبيع الإدخال (إصلاح م3 — v1.5.15) ---------- */
+
+/** يحوّل الأرقام المشرقية ٠–٩ والفارسية ۰–۹ إلى أرقام غربية 0–9. */
+export function normalizeDigits(input: string): string {
+  return input
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+}
+
+/**
+ * يطبّع مدخلاً رقمياً: أرقام مشرقية ← غربية، وتجريد الفواصل
+ * (`,` و`٬`) والمسافات. النقطة العشرية تُترك ليُرفض الكسر لاحقاً
+ * بوصفه مبلغاً غير صحيح.
+ */
+export function normalizeNumericInput(input: string): string {
+  return normalizeDigits(input).replace(/[\s,٬]/g, "");
+}
+
+/** يقرأ مبلغاً مدخلاً نصاً بعد التطبيع؛ NaN إن لم يكن رقماً. */
+export function parseAmountInput(input: string): number {
+  const clean = normalizeNumericInput(input);
+  if (clean === "") return NaN;
+  return Number(clean);
+}
+
+/**
+ * العرض بالليرة القديمة أولاً (v1.5.15): مبلغ جديد مخزَّن N يُعرض
+ * «N×100 ل.س قديمة»، والمكافئ بالجديدة يأتي بعده بـ formatSyp.
+ */
+export function formatOldPrimary(amountNew: number): string {
+  return `${(amountNew * 100).toLocaleString("ar-SY")} ل.س قديمة`;
 }
 
 /* ---------- التواريخ: «اليوم» هو التاريخ التقويمي المحلي للجهاز ---------- */
@@ -148,7 +196,9 @@ export function validateCustomer(name: string, phone: string): { name: string; p
   if (!cleanName) throw new RangeError("أدخل اسم الزبون");
   if (cleanName.length > DEBT_CUSTOMER_NAME_MAX)
     throw new RangeError(`اسم الزبون حتى ${DEBT_CUSTOMER_NAME_MAX} حرفاً`);
-  const intl = intlPhone(phone);
+  // م3: الهاتف المشرقي (٠٩٤٤…) يُطبَّع غربياً قبل intlPhone — وإلا
+  // أسقطه ‎\D‎ فصار رقماً فارغاً.
+  const intl = intlPhone(normalizeNumericInput(phone));
   if (!/^963\d{9,10}$/.test(intl)) throw new RangeError("أدخل رقم هاتف سوري صحيح");
   return { name: cleanName, phone: intl };
 }
@@ -274,6 +324,53 @@ export function addPayment(
   return { doc: { ...doc, payments: [...doc.payments, payment] }, payment };
 }
 
+/**
+ * دفعة واعية بمجموعة هواتف (جولة إصلاح v1.5.15): توزّع المبلغ على
+ * فواتير أعضاء المجموعة بالأقدم أولاً — الأعضاء مرتبون بتاريخ أقدم
+ * فاتورة غير مسددة لكل منهم، وداخل كل عضو يعيد addPayment توزيع
+ * FIFO المعتاد. تُسجَّل دفعة منفصلة لكل عضو يأخذ حصة: تخصيصات
+ * الدفعة الواحدة لا تعبر الأعضاء (التحقق يربط التخصيص بصاحب الدفعة).
+ * المبلغ الأكبر من مستحق المجموعة كله مرفوض برسالة addPayment نفسها.
+ */
+export function addPaymentToGroup(
+  doc: DebtsDoc,
+  customerIds: string[],
+  amount: number,
+  date: string,
+  now: number = Date.now(),
+): { doc: DebtsDoc; payments: DebtPayment[] } {
+  const ids = [...new Set(customerIds)];
+  for (const id of ids) {
+    if (!doc.customers.some((c) => c.id === id)) throw new RangeError("الزبون غير موجود");
+  }
+  validateDebtAmount(amount);
+  validateDebtDate(date, now);
+  const totalOutstanding = ids.reduce((s, id) => s + customerOutstanding(doc, id), 0);
+  if (amount > totalOutstanding) throw new RangeError("المبلغ أكبر من المتبقي على الزبون");
+  // الأعضاء بتاريخ أقدم دين غير مسدد لكل منهم (بلا دين آخراً).
+  const ordered = [...ids].sort((x, y) => {
+    const dx = customerOldestUnpaidDate(doc, x);
+    const dy = customerOldestUnpaidDate(doc, y);
+    if (dx === dy) return 0;
+    if (dx == null) return 1;
+    if (dy == null) return -1;
+    return dx < dy ? -1 : 1;
+  });
+  let left = amount;
+  let next = doc;
+  const payments: DebtPayment[] = [];
+  for (const id of ordered) {
+    if (left <= 0) break;
+    const take = Math.min(left, customerOutstanding(next, id));
+    if (take <= 0) continue;
+    const r = addPayment(next, id, take, date, now);
+    next = r.doc;
+    payments.push(r.payment);
+    left -= take;
+  }
+  return { doc: next, payments };
+}
+
 /** حذف زبون: مسموح فقط حين لا فواتير له إطلاقاً. */
 export function deleteCustomer(doc: DebtsDoc, customerId: string): DebtsDoc {
   if (doc.invoices.some((i) => i.customerId === customerId))
@@ -288,6 +385,63 @@ export function deleteInvoice(doc: DebtsDoc, invoiceId: string): DebtsDoc {
   return { ...doc, invoices: doc.invoices.filter((i) => i.id !== invoiceId) };
 }
 
+/**
+ * حذف دفعة (v1.5.15): يحذف الدفعة وتخصيصاتها معها؛ المتبقي على
+ * الفواتير والمستحق على الزبون يعودان تلقائياً لأنهما مشتقان من
+ * الدفعات الباقية. أي دفعة قابلة للحذف. معرّف غير موجود → RangeError.
+ */
+export function deletePayment(doc: DebtsDoc, paymentId: string): DebtsDoc {
+  if (!doc.payments.some((p) => p.id === paymentId)) throw new RangeError("الدفعة غير موجودة");
+  return { ...doc, payments: doc.payments.filter((p) => p.id !== paymentId) };
+}
+
+/**
+ * أرشفة زبون (v1.5.15): تضع archivedAt — فقط حين المستحق = 0 وله
+ * فاتورة واحدة على الأقل (مسدَّد بالكامل). الأرشفة عرض فقط: البيانات
+ * والتوتالات بلا تغيير. غير ذلك → RangeError برسالة واضحة.
+ */
+export function archiveCustomer(doc: DebtsDoc, customerId: string, now: number = Date.now()): DebtsDoc {
+  const customer = doc.customers.find((c) => c.id === customerId);
+  if (!customer) throw new RangeError("الزبون غير موجود");
+  if (customerOutstanding(doc, customerId) !== 0)
+    throw new RangeError("لا يمكن أرشفة زبون عليه دين — الأرشفة للمسدَّدين بالكامل فقط");
+  if (!doc.invoices.some((i) => i.customerId === customerId))
+    throw new RangeError("لا يمكن أرشفة زبون بلا فواتير");
+  return {
+    ...doc,
+    customers: doc.customers.map((c) => (c.id === customerId ? { ...c, archivedAt: now } : c)),
+  };
+}
+
+/** استعادة زبون مؤرشف: تزيل archivedAt. مسموحة دائماً. */
+export function unarchiveCustomer(doc: DebtsDoc, customerId: string): DebtsDoc {
+  const customer = doc.customers.find((c) => c.id === customerId);
+  if (!customer) throw new RangeError("الزبون غير موجود");
+  return {
+    ...doc,
+    customers: doc.customers.map((c) => {
+      if (c.id !== customerId) return c;
+      const { archivedAt: _archivedAt, ...rest } = c;
+      return rest;
+    }),
+  };
+}
+
+/**
+ * قاعدة العرض (v1.5.15): القائمة الرئيسية تعرض زبوناً إن كان مستحقه
+ * > 0 أو غير مؤرشف؛ الأرشيف يعرض المؤرشفين ذوي المستحق 0 فقط.
+ * مؤرشف بمستحق > 0 (دين جديد بعد الأرشفة) يعود نشطاً تلقائياً.
+ */
+export function partitionCustomers(doc: DebtsDoc): { active: DebtCustomer[]; archived: DebtCustomer[] } {
+  const active: DebtCustomer[] = [];
+  const archived: DebtCustomer[] = [];
+  for (const c of doc.customers) {
+    if (c.archivedAt != null && customerOutstanding(doc, c.id) === 0) archived.push(c);
+    else active.push(c);
+  }
+  return { active, archived };
+}
+
 /* ---------- التوتالات والترتيب والبحث ---------- */
 
 /** تاريخ أقدم فاتورة غير مسددة لزبون، أو null إن لم يكن عليه دين. */
@@ -299,6 +453,17 @@ export function customerOldestUnpaidDate(doc: DebtsDoc, customerId: string): str
 /** نطاق الزبون = نطاق أقدم فاتورة غير مسددة له. */
 export function customerOverdueBand(doc: DebtsDoc, customerId: string, now: number = Date.now()): OverdueBand {
   const oldest = customerOldestUnpaidDate(doc, customerId);
+  if (!oldest) return 0;
+  return overdueBand(daysOverdue(oldest, now));
+}
+
+/** نطاق مجموعة هواتف = نطاق أقدم فاتورة غير مسددة بين أعضائها كلهم. */
+export function groupOverdueBand(doc: DebtsDoc, customerIds: string[], now: number = Date.now()): OverdueBand {
+  let oldest: string | null = null;
+  for (const id of customerIds) {
+    const d = customerOldestUnpaidDate(doc, id);
+    if (d != null && (oldest == null || d < oldest)) oldest = d;
+  }
   if (!oldest) return 0;
   return overdueBand(daysOverdue(oldest, now));
 }
@@ -343,11 +508,220 @@ export function sortCustomers(doc: DebtsDoc, now: number = Date.now()): DebtCust
   return decorated.map((d) => d.c);
 }
 
+/** مجموع ما دفعه زبون (بالليرة الجديدة). */
+export function customerPaidTotal(doc: DebtsDoc, customerId: string): number {
+  return doc.payments
+    .filter((p) => p.customerId === customerId)
+    .reduce((s, p) => s + p.amount, 0);
+}
+
+/** حالة الزبون الثلاث: عليه دين (بلا دفع) / سدّد جزءاً / مسدِّد بالكامل. */
+export type CustomerStatus = "owed" | "partial" | "settled";
+
+export function customerStatus(doc: DebtsDoc, customerId: string): CustomerStatus {
+  const out = customerOutstanding(doc, customerId);
+  if (out === 0) return "settled";
+  return customerPaidTotal(doc, customerId) > 0 ? "partial" : "owed";
+}
+
+/** آخر حركة للزبون = أحدث تاريخ فاتورة أو دفعة، أو null بلا حركات. */
+export function customerLastActivity(doc: DebtsDoc, customerId: string): string | null {
+  let latest: string | null = null;
+  for (const i of doc.invoices) {
+    if (i.customerId === customerId && (latest == null || i.date > latest)) latest = i.date;
+  }
+  for (const p of doc.payments) {
+    if (p.customerId === customerId && (latest == null || p.date > latest)) latest = p.date;
+  }
+  return latest;
+}
+
+/**
+ * مجموع الدفعات في آخر 7 أيام تقويمية (اليوم + 6 أيام قبله)، شاملاً
+ * دفعات المؤرشفين — الأرشفة عرض فقط فلا تستثني شيئاً. بداية النافذة
+ * بأيام تقويمية (منتصف ليل محلي ناقص 6 أيام) لا بطرح مللي ثانية من
+ * now — فلا يزيحها تغيّر التوقيت الصيفي عند الحدود (جولة الإصلاح 1).
+ */
+export function weekPaymentsTotal(doc: DebtsDoc, now: number = Date.now()): number {
+  const today = localDateString(new Date(now));
+  const d = new Date(now);
+  const start = localDateString(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 6));
+  return doc.payments
+    .filter((p) => p.date >= start && p.date <= today)
+    .reduce((s, p) => s + p.amount, 0);
+}
+
+/* ---------- التجميع حسب الهاتف والترتيب (v1.5.15) ---------- */
+
+/** بطاقة زبون واحدة لكل رقم هاتف (تجميع عرضي): المجاميع مدمجة. */
+export type PhoneGroup = {
+  phone: string;
+  representative: DebtCustomer; // الأقدم إنشاءً — اسمه اسم البطاقة
+  members: DebtCustomer[];
+  invoiced: number;
+  paid: number;
+  outstanding: number;
+  lastActivity: string | null;
+  status: CustomerStatus;
+};
+
+export function groupCustomersByPhone(doc: DebtsDoc): PhoneGroup[] {
+  const byPhone = new Map<string, DebtCustomer[]>();
+  for (const c of doc.customers) {
+    const list = byPhone.get(c.phone) ?? [];
+    list.push(c);
+    byPhone.set(c.phone, list);
+  }
+  const groups: PhoneGroup[] = [];
+  for (const [phone, members] of byPhone) {
+    const sorted = [...members].sort((x, y) =>
+      x.createdAt === y.createdAt ? (x.id < y.id ? -1 : 1) : x.createdAt - y.createdAt,
+    );
+    const invoiced = sorted.reduce(
+      (s, c) => s + doc.invoices.filter((i) => i.customerId === c.id).reduce((a, i) => a + i.amount, 0),
+      0,
+    );
+    const paid = sorted.reduce((s, c) => s + customerPaidTotal(doc, c.id), 0);
+    const outstanding = invoiced - paid;
+    let lastActivity: string | null = null;
+    for (const c of sorted) {
+      const la = customerLastActivity(doc, c.id);
+      if (la != null && (lastActivity == null || la > lastActivity)) lastActivity = la;
+    }
+    const status: CustomerStatus =
+      outstanding === 0 ? "settled" : paid > 0 ? "partial" : "owed";
+    groups.push({ phone, representative: sorted[0]!, members: sorted, invoiced, paid, outstanding, lastActivity, status });
+  }
+  return groups;
+}
+
+/** أوضاع ترتيب القائمة الثلاثة. */
+export type CustomerSortMode = "highest" | "recent" | "alpha";
+
+export function sortGroups(groups: PhoneGroup[], mode: CustomerSortMode): PhoneGroup[] {
+  const sorted = [...groups];
+  const byActivity = (a: PhoneGroup, b: PhoneGroup): number => {
+    if (a.lastActivity === b.lastActivity) return 0;
+    if (a.lastActivity == null) return 1;
+    if (b.lastActivity == null) return -1;
+    return a.lastActivity < b.lastActivity ? 1 : -1;
+  };
+  const byName = (a: PhoneGroup, b: PhoneGroup): number =>
+    a.representative.name.localeCompare(b.representative.name, "ar");
+  if (mode === "highest") {
+    sorted.sort((a, b) => b.outstanding - a.outstanding || byActivity(a, b) || byName(a, b));
+  } else if (mode === "recent") {
+    sorted.sort((a, b) => byActivity(a, b) || b.outstanding - a.outstanding || byName(a, b));
+  } else {
+    sorted.sort(byName);
+  }
+  return sorted;
+}
+
+/* ---------- السجل الموحد وكشف الحساب (v1.5.15) ---------- */
+
+/** صف في السجل الموحد (الأحدث أولاً) مع الرصيد بعده. */
+export type TimelineEntry = {
+  kind: "invoice" | "payment";
+  id: string;
+  amount: number;
+  date: string;
+  note?: string;
+  createdAt: number;
+  balanceAfter: number;
+};
+
+/**
+ * السجل الموحد لديون ودفعات زبون (أو مجموعة هواتف): الأحدث أولاً،
+ * و«الرصيد بعدها» يُحسب بترتيب العرض نفسه — يبدأ من المتبقي الحالي
+ * ويتراجع: الدفعة ترفع الرصيد السابق بمبلغها، والدين يخفضه.
+ */
+export function buildTimeline(doc: DebtsDoc, customerIds: string[]): TimelineEntry[] {
+  const ids = new Set(customerIds);
+  const raw: Omit<TimelineEntry, "balanceAfter">[] = [
+    ...doc.invoices
+      .filter((i) => ids.has(i.customerId))
+      .map((i): Omit<TimelineEntry, "balanceAfter"> => ({
+        kind: "invoice",
+        id: i.id,
+        amount: i.amount,
+        date: i.date,
+        ...(i.note != null ? { note: i.note } : {}),
+        createdAt: i.createdAt,
+      })),
+    ...doc.payments
+      .filter((p) => ids.has(p.customerId))
+      .map((p): Omit<TimelineEntry, "balanceAfter"> => ({
+        kind: "payment",
+        id: p.id,
+        amount: p.amount,
+        date: p.date,
+        createdAt: p.createdAt,
+      })),
+  ];
+  raw.sort((a, b) =>
+    a.date === b.date
+      ? b.createdAt - a.createdAt
+      : a.date < b.date
+        ? 1
+        : -1,
+  );
+  let running = customerIds.reduce((s, id) => s + customerOutstanding(doc, id), 0);
+  return raw.map((e) => {
+    const balanceAfter = running;
+    running += e.kind === "payment" ? e.amount : -e.amount;
+    return { ...e, balanceAfter };
+  });
+}
+
+/**
+ * نص كشف حساب نصي: اسم المحل، الزبون، التاريخ، الديون والدفعات
+ * مفصّلة (الأقدم أولاً)، والمتبقي — قديمة أولاً كما في الشاشتين.
+ */
+export function buildStatement(
+  doc: DebtsDoc,
+  customerIds: string[],
+  name: string,
+  phone: string,
+  shopName: string,
+  today: string,
+): string {
+  const ids = new Set(customerIds);
+  const invoices = doc.invoices
+    .filter((i) => ids.has(i.customerId))
+    .sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date < b.date ? -1 : 1));
+  const payments = doc.payments
+    .filter((p) => ids.has(p.customerId))
+    .sort((a, b) => (a.date === b.date ? a.createdAt - b.createdAt : a.date < b.date ? -1 : 1));
+  const outstanding = customerIds.reduce((s, id) => s + customerOutstanding(doc, id), 0);
+  const lines: string[] = [
+    `كشف حساب — ${shopName}`,
+    `الزبون: ${name} — ${phone}`,
+    `التاريخ: ${today}`,
+    "",
+    "الديون:",
+    ...(invoices.length
+      ? invoices.map(
+          (i) => `- ${i.date}: ${formatOldPrimary(i.amount)}${i.note ? ` — ${i.note}` : ""}`,
+        )
+      : ["لا ديون مسجلة"]),
+    "",
+    "الدفعات:",
+    ...(payments.length
+      ? payments.map((p) => `- ${p.date}: ${formatOldPrimary(p.amount)}`)
+      : ["لا دفعات مسجلة"]),
+    "",
+    `المتبقي: ${formatOldPrimary(outstanding)} (≈ ${formatSyp(outstanding)})`,
+  ];
+  return lines.join("\n");
+}
+
 /** بحث نصي محلي بالاسم أو رقم الهاتف (بأي صيغة: محلي أو دولي). */
 export function filterCustomers(customers: DebtCustomer[], query: string): DebtCustomer[] {
   const q = query.trim();
   if (!q) return customers;
-  const digits = q.replace(/\D/g, "");
+  // م3: الرقم المشرقي في البحث يُطبَّع قبل المطابقة.
+  const digits = normalizeNumericInput(q).replace(/\D/g, "");
   return customers.filter(
     (c) =>
       c.name.includes(q) ||
@@ -368,6 +742,7 @@ type LooseRecord = {
   name?: unknown;
   phone?: unknown;
   createdAt?: unknown;
+  archivedAt?: unknown;
   customerId?: unknown;
   amount?: unknown;
   date?: unknown;
@@ -407,6 +782,9 @@ export function validateDebtsDoc(value: unknown): DebtsDoc {
       throw invalid();
     if (typeof c.phone !== "string" || !/^963\d{9,10}$/.test(c.phone)) throw invalid();
     if (typeof c.createdAt !== "number" || !Number.isFinite(c.createdAt)) throw invalid();
+    // v1.5.15: archivedAt اختياري — نسخ قديمة بلا الحقل تُستعاد سليمة.
+    if (c.archivedAt !== undefined && (typeof c.archivedAt !== "number" || !Number.isFinite(c.archivedAt)))
+      throw invalid();
   }
   const invoiceIds = new Map<string, DebtInvoice>();
   for (const i of value.invoices as unknown[]) {
