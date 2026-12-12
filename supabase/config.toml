@@ -1,1 +1,4 @@
 project_id = "bgthgxflcrikwbybvebz"
+
+[functions.chat-assistant]
+verify_jwt = true

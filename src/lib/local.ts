@@ -834,29 +834,86 @@ export function upcomingBookingReminders(now: number = Date.now(), list: LocalBo
 
 /* ---------- دفتر الديون — محلي فقط (v1.5.14) ---------- */
 
-// الوثيقة كاملة (زبائن + فواتير + دفعات) تحت مفتاح واحد "debts"،
-// على نمط الحجوزات (loadBookings/saveBooking/persistBookings).
-// البيانات على هذا الجهاز فقط ولا تُرسل إلى أي خادم أبداً.
+// الوثيقة كاملة (زبائن + فواتير + دفعات) تحت مفتاح واحد مربوط
+// بالمستخدم والدكان: "debts:{userId}:{shopId}". قبل هذا الإصلاح كان
+// المفتاح واحداً للجهاز كله، فمن سجّل دخوله بعد صاحب الدفتر على
+// الجهاز نفسه رأى دفتره. البيانات على هذا الجهاز فقط ولا تُرسل
+// إلى أي خادم أبداً. تسجيل الخروج لا يحذف الدفتر المربوط (حذفه
+// يضيّع ديون صاحبه نهائياً لأنه محلي فقط) — العزل بالمفتاح يجعله
+// غير مرئي لأي حساب آخر، ويعود لصاحبه عند دخوله مجدداً.
 
-/** يقرأ وثيقة الديون؛ أي محتوى فاسد أو بصيغة خاطئة يرجع دفتراً فارغاً. */
-export function loadDebts(): DebtsDoc {
-  const raw = readJson<DebtsDoc | null>("debts", null);
-  if (raw == null) return emptyDebtsDoc();
+export type DebtsScope = { userId: string; shopId: string };
+
+const LEGACY_DEBTS_KEY = "debts";
+
+export function debtsStorageKey(scope?: DebtsScope): string {
+  if (!scope?.userId || !scope?.shopId) return LEGACY_DEBTS_KEY;
+  return `debts:${scope.userId}:${scope.shopId}`;
+}
+
+function removeJson(key: string): void {
   try {
-    return validateDebtsDoc(raw);
+    if (typeof localStorage === "undefined") return;
+    localStorage.removeItem(PREFIX + key);
   } catch {
-    return emptyDebtsDoc();
+    // تجاهل بصمت.
   }
 }
 
+/**
+ * يقرأ وثيقة الديون لنطاق (مستخدم+دكان)؛ أي محتوى فاسد أو بصيغة
+ * خاطئة يرجع دفتراً فارغاً. ترحيل آمن: إن لم يوجد دفتر مربوط بعد
+ * ووُجد الدفتر القديم غير المربوط، يُنقل إلى النطاق الحالي ويُحذف
+ * المفتاح القديم — مرة واحدة فقط، فلا يرثه حساب لاحق على الجهاز.
+ */
+export function loadDebts(scope?: DebtsScope): DebtsDoc {
+  const key = debtsStorageKey(scope);
+  const raw = readJson<DebtsDoc | null>(key, null);
+  if (raw != null) {
+    try {
+      return validateDebtsDoc(raw);
+    } catch {
+      return emptyDebtsDoc();
+    }
+  }
+  if (key !== LEGACY_DEBTS_KEY) {
+    const legacy = readJson<DebtsDoc | null>(LEGACY_DEBTS_KEY, null);
+    if (legacy != null) {
+      try {
+        const valid = validateDebtsDoc(legacy);
+        writeJson(key, valid);
+        removeJson(LEGACY_DEBTS_KEY);
+        return valid;
+      } catch {
+        // دفتر قديم فاسد: لا يُرحَّل ولا يُعرض.
+        removeJson(LEGACY_DEBTS_KEY);
+      }
+    }
+  }
+  return emptyDebtsDoc();
+}
+
 /** يكتب وثيقة ديون كاملة بعد التحقق منها؛ وثيقة غير صالحة مرفوضة قبل أي كتابة. */
-export function saveDebts(doc: DebtsDoc): DebtsDoc {
+export function saveDebts(doc: DebtsDoc, scope?: DebtsScope): DebtsDoc {
   const valid = validateDebtsDoc(doc);
-  writeJson("debts", valid);
+  writeJson(debtsStorageKey(scope), valid);
   return valid;
 }
 
 /** يكتب وثيقة ديون كاملة في localStorage (للاستعادة بعد تأكيد المستخدم). */
-export function persistDebts(doc: DebtsDoc): void {
-  writeJson("debts", doc);
+export function persistDebts(doc: DebtsDoc, scope?: DebtsScope): void {
+  writeJson(debtsStorageKey(scope), doc);
+}
+
+/** يحذف دفتر نطاق واحد فقط (أو القديم غير المربوط بلا نطاق). */
+export function clearDebts(scope?: DebtsScope): void {
+  removeJson(debtsStorageKey(scope));
+}
+
+/**
+ * عند تسجيل الخروج: يُحذف المفتاح القديم غير المربوط إن بقي (حتى لا
+ * يرحَّل لحساب آخر)، وتبقى الدفاتر المربوطة معزولة بمفاتيح أصحابها.
+ */
+export function clearLegacyDebtsOnLogout(): void {
+  removeJson(LEGACY_DEBTS_KEY);
 }

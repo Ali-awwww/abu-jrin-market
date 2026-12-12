@@ -342,9 +342,20 @@ function BookingsPage() {
                             key,
                             applyOptimisticReschedule(prevRows, b.serverId, newTime, pickupAt ? new Date(pickupAt).toISOString() : null),
                           );
+                        // supabase-js يحلّ الوعد بـ { error } ولا يرفضه عند
+                        // خطأ الخادم/RLS، ففحص error في قيمة الحلّ إلزامي —
+                        // بدونه كانت إعادة جدولة مرفوضة خادمياً (حجز مؤكَّد
+                        // قبل إصلاح 0012) تُعلَن ناجحة ويبقى موعد محلي كاذب.
                         void supabase.from("bookings").update({ pickup_time: newTime, pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null, status: "pending" }).eq("id", b.serverId)
                           .then(
-                            () => {
+                            ({ error }) => {
+                              if (error) {
+                                persistBookings(prevLocal);
+                                if (prevRows) qc.setQueryData(key, prevRows);
+                                toast.error("تعذّر تحديث الموعد عند المالك — بقي الموعد السابق");
+                                refresh();
+                                return;
+                              }
                               void qc.invalidateQueries({ queryKey: ["my-bookings"] });
                               toast.success("تمت إعادة الجدولة — أرسل رسالة واتساب جديدة للمالك ليؤكدها");
                             },

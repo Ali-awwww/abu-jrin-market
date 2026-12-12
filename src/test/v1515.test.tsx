@@ -537,7 +537,7 @@ describe("v1.5.15 — شاشة القائمة (الواجهة الجديدة)", 
     const link = screen.getByRole("link", { name: "تذكير واتساب" });
     expect(link).toHaveAttribute("href", expect.stringContaining("https://wa.me/963944000001"));
     const paid = addPayment(doc, customer.id, 22000, TODAY, NOW).doc;
-    saveDebts(paid);
+    saveDebts(paid, { userId: "u-1", shopId: "shop-1" });
     first.unmount();
     renderDebtsPage();
     await screen.findByText(/دفتر الديون/);
@@ -552,14 +552,14 @@ describe("v1.5.15 — شاشة القائمة (الواجهة الجديدة)", 
     fireEvent.change(within(sheet).getByPlaceholderText("رقم الهاتف / واتساب"), { target: { value: "0955000002" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "إضافة زبون" }));
     await screen.findByText("سارة");
-    expect(loadDebts().customers).toHaveLength(1);
-    expect(loadDebts().customers[0]!.phone).toBe("963955000002");
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers).toHaveLength(1);
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers[0]!.phone).toBe("963955000002");
     expect(toastSuccess).toHaveBeenCalledWith("تمت إضافة الزبون");
     fireEvent.click(screen.getByRole("button", { name: "+ زبون جديد" }));
     const sheet2 = await screen.findByRole("dialog", { name: /زبون جديد/ });
     fireEvent.click(within(sheet2).getByRole("button", { name: "إلغاء" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /زبون جديد/ })).toBeNull());
-    expect(loadDebts().customers).toHaveLength(1);
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers).toHaveLength(1);
   });
 
   it("هاتف مشرقي في ورقة الزبون يُقبل ويُخزَّن دولياً (م3)", async () => {
@@ -570,7 +570,7 @@ describe("v1.5.15 — شاشة القائمة (الواجهة الجديدة)", 
     fireEvent.change(within(sheet).getByPlaceholderText("رقم الهاتف / واتساب"), { target: { value: "٠٩٥٥٠٠٠٠٠٢" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "إضافة زبون" }));
     await screen.findByText("سارة");
-    expect(loadDebts().customers[0]!.phone).toBe("963955000002");
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers[0]!.phone).toBe("963955000002");
   });
 });
 
@@ -628,11 +628,11 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     fireEvent.click(within(sheet).getByRole("button", { name: "ليرة قديمة" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "إضافة دين" }));
     expect(toastError).toHaveBeenCalledWith(OLD_LT_50_MSG);
-    expect(loadDebts().invoices).toHaveLength(3);
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).invoices).toHaveLength(3);
     fireEvent.change(within(sheet).getByPlaceholderText("المبلغ بالليرة"), { target: { value: "١٬٨٥٠٬٠٠٠" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "إضافة دين" }));
-    await waitFor(() => expect(loadDebts().invoices).toHaveLength(4));
-    expect(loadDebts().invoices[3]!.amount).toBe(18500);
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).invoices).toHaveLength(4));
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).invoices[3]!.amount).toBe(18500);
   });
 
   it("ورقة دين جديد: معاينة حية بالمكافئ بالجديدة أثناء الكتابة", async () => {
@@ -651,7 +651,7 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     fireEvent.change(within(sheet).getByPlaceholderText("المبلغ بالليرة"), { target: { value: "12000" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "ليرة جديدة" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "تسجيل دفعة" }));
-    await waitFor(() => expect(loadDebts().payments).toHaveLength(1));
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).payments).toHaveLength(1));
     expect(screen.getByText(formatOldPrimary(10000))).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "تسجيل دفعة" })[0]!);
     const sheet2 = await screen.findByRole("dialog", { name: /تسجيل دفعة/ });
@@ -659,7 +659,7 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     fireEvent.click(within(sheet2).getByRole("button", { name: "ليرة جديدة" }));
     fireEvent.click(within(sheet2).getByRole("button", { name: "تسجيل دفعة" }));
     expect(toastError).toHaveBeenCalledWith("المبلغ أكبر من المتبقي على الزبون");
-    expect(loadDebts().payments).toHaveLength(1);
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).payments).toHaveLength(1);
   });
 
   it("حذف دفعة من السجل مع تأكيد يعرض المتبقي الجديد بعد الحذف", async () => {
@@ -674,7 +674,7 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     expect(within(dialog).getByText(new RegExp(`المتبقي الجديد بعد الحذف`))).toBeInTheDocument();
     expect(within(dialog).getByText(new RegExp(formatOldPrimary(22000).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "حذف" }));
-    await waitFor(() => expect(loadDebts().payments).toHaveLength(0));
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).payments).toHaveLength(0));
     // المتبقي عاد 22000: في بطاقة الرصيد وفي صندوق «إجمالي الديون».
     expect(screen.getAllByText(formatOldPrimary(22000))).toHaveLength(2);
   });
@@ -688,7 +688,7 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     fireEvent.click(screen.getAllByRole("button", { name: "حذف الدين" })[0]!);
     const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "حذف" }));
-    await waitFor(() => expect(loadDebts().invoices).toHaveLength(2));
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).invoices).toHaveLength(2));
   });
 
   it("دين عليه تخصيصات بلا زر حذف", async () => {
@@ -706,7 +706,7 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     const sheet = await screen.findByRole("dialog", { name: /تعديل الزبون/ });
     fireEvent.change(within(sheet).getByPlaceholderText("اسم الزبون"), { target: { value: "أحمد علي" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "حفظ التعديلات" }));
-    await waitFor(() => expect(loadDebts().customers[0]!.name).toBe("أحمد علي"));
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers[0]!.name).toBe("أحمد علي"));
     expect(screen.getByText("أحمد علي")).toBeInTheDocument();
   });
 
@@ -745,7 +745,7 @@ describe("v1.5.15 — شاشة التفاصيل (الواجهة الجديدة)"
     fireEvent.click(screen.getByRole("button", { name: "حذف الزبون" }));
     const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "حذف" }));
-    await waitFor(() => expect(loadDebts().customers).toHaveLength(0));
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers).toHaveLength(0));
   });
 
   it("زبون له فواتير بلا زر حذف في التفاصيل", async () => {
@@ -758,19 +758,19 @@ describe("v1.5.15 — الأرشفة في الواجهة", () => {
   it("مسدِّد يُؤرشف من التفاصيل فيختفي من القائمة ويظهر في الأرشيف المطوي، ثم يُستعاد", async () => {
     const { doc, customer } = seedDoc();
     const paid = addPayment(doc, customer.id, 22000, TODAY, NOW).doc;
-    saveDebts(paid);
+    saveDebts(paid, { userId: "u-1", shopId: "shop-1" });
     await renderApproved();
     expect(screen.getByText("أحمد")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /أحمد/ }));
     await screen.findByText("تفاصيل الزبون");
     fireEvent.click(screen.getByRole("button", { name: "أرشفة الزبون" }));
-    await waitFor(() => expect(loadDebts().customers[0]!.archivedAt).toBeDefined());
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers[0]!.archivedAt).toBeDefined());
     await screen.findByText(/أرشيف الزبائن المسدَّدين/);
     expect(screen.queryByText("أحمد")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /أرشيف الزبائن المسدَّدين/ }));
     expect(screen.getByText("أحمد")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "استعادة" }));
-    await waitFor(() => expect(loadDebts().customers[0]!.archivedAt).toBeUndefined());
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers[0]!.archivedAt).toBeUndefined());
     expect(screen.getByText("أحمد")).toBeInTheDocument();
   });
 
@@ -799,7 +799,7 @@ describe("v1.5.15 — ورقة النسخة الاحتياطية", () => {
     fireEvent.change(input, { target: { files: [backup] } });
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "استعادة" }));
-    await waitFor(() => expect(loadDebts().customers[0]!.name).toBe("محمد"));
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers[0]!.name).toBe("محمد"));
     expect(toastSuccess).toHaveBeenCalledWith("تمت استعادة النسخة الاحتياطية");
   });
 
@@ -813,7 +813,7 @@ describe("v1.5.15 — ورقة النسخة الاحتياطية", () => {
     const input = sheet.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [bad] } });
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(INVALID_BACKUP_MSG));
-    expect(loadDebts()).toEqual(doc);
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" })).toEqual(doc);
   });
 });
 
@@ -926,7 +926,7 @@ describe("v1.5.15 — جولة الإصلاح 1: عمليات المجموعة �
     fireEvent.change(within(sheet).getByPlaceholderText("رقم الهاتف / واتساب"), { target: { value: "123" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "إضافة زبون" }));
     expect(toastError).toHaveBeenCalledWith("أدخل رقم هاتف سوري صحيح");
-    expect(loadDebts().customers).toHaveLength(0);
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).customers).toHaveLength(0);
   });
 
   it("دفعة سريعة لمجموعة دينها على العضو الثاني تنقص المتبقي المدمج", async () => {
@@ -945,8 +945,8 @@ describe("v1.5.15 — جولة الإصلاح 1: عمليات المجموعة �
     fireEvent.change(within(sheet).getByPlaceholderText("المبلغ بالليرة"), { target: { value: "5000" } });
     fireEvent.click(within(sheet).getByRole("button", { name: "ليرة جديدة" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "تسجيل دفعة" }));
-    await waitFor(() => expect(loadDebts().payments).toHaveLength(1));
-    expect(loadDebts().payments[0]!.customerId).toBe(r2.customer.id);
+    await waitFor(() => expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).payments).toHaveLength(1));
+    expect(loadDebts({ userId: "u-1", shopId: "shop-1" }).payments[0]!.customerId).toBe(r2.customer.id);
     expect(toastSuccess).toHaveBeenCalledWith("تم تسجيل الدفعة");
     await waitFor(() => expect(screen.getAllByText(formatOldPrimary(0))).toHaveLength(2));
   });
@@ -965,7 +965,7 @@ describe("v1.5.15 — جولة الإصلاح 1: عمليات المجموعة �
     await screen.findByText("تفاصيل الزبون");
     fireEvent.click(screen.getByRole("button", { name: "أرشفة الزبون" }));
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("تمت أرشفة الزبون"));
-    const saved = loadDebts();
+    const saved = loadDebts({ userId: "u-1", shopId: "shop-1" });
     expect(saved.customers.find((c) => c.id === r1.customer.id)!.archivedAt).toBeDefined();
     expect(saved.customers.find((c) => c.id === r2.customer.id)!.archivedAt).toBeUndefined();
     expect(toastError).not.toHaveBeenCalled();

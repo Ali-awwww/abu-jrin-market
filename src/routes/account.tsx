@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { intlPhone, phoneToEmail } from "@/lib/market";
-import { clearNotifications, isComfortableView, isDataSaver, loadNotifications, markAllNotificationsRead, setComfortableView, setDataSaver, unreadNotificationCount } from "@/lib/local";
+import { clearLegacyDebtsOnLogout, clearNotifications, isComfortableView, isDataSaver, loadNotifications, markAllNotificationsRead, setComfortableView, setDataSaver, unreadNotificationCount } from "@/lib/local";
 import { fieldCls } from "@/lib/ui";
 import UpdateSection from "@/components/UpdateSection";
 
@@ -52,7 +52,7 @@ function Account() {
           <Button asChild size="xl" variant="accent" className="w-full"><Link to="/admin">✅ الموافقة على الدكاكين</Link></Button>
         )}
         <UpdateSection />
-        <Button size="xl" variant="outline" className="w-full" onClick={() => supabase.auth.signOut()}>تسجيل الخروج</Button>
+        <Button size="xl" variant="outline" className="w-full" onClick={() => { clearLegacyDebtsOnLogout(); void supabase.auth.signOut(); }}>تسجيل الخروج</Button>
       </main>
     );
   }

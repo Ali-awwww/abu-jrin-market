@@ -142,7 +142,7 @@ export function DebtsPage() {
         <Button asChild size="xl" className="mt-2 w-full"><Link to="/my-shop">الذهاب إلى دكاني</Link></Button>
       </main>
     );
-  return <DebtsLedger shop={shop.data} />;
+  return <DebtsLedger shop={shop.data} userId={user.id} />;
 }
 
 type SheetState =
@@ -159,8 +159,9 @@ type ConfirmState =
   | { kind: "invoice"; invoiceId: string }
   | { kind: "customer"; group: PhoneGroup };
 
-function DebtsLedger({ shop }: { shop: Shop }) {
-  const [doc, setDoc] = useState<DebtsDoc>(() => loadDebts());
+function DebtsLedger({ shop, userId }: { shop: Shop; userId: string }) {
+  const scope = { userId, shopId: shop.id };
+  const [doc, setDoc] = useState<DebtsDoc>(() => loadDebts(scope));
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ListFilter>("all");
   const [sortMode, setSortMode] = useState<CustomerSortMode>("highest");
@@ -187,7 +188,7 @@ function DebtsLedger({ shop }: { shop: Shop }) {
   const weekPaid = weekPaymentsTotal(doc);
 
   function apply(next: DebtsDoc, okMsg: string) {
-    persistDebts(next);
+    persistDebts(next, scope);
     setDoc(next);
     toast.success(okMsg);
   }

@@ -786,13 +786,22 @@ export async function withPhotoUrls<T extends { photo_url: string | null }>(item
  * تحديث updated_at صراحةً ممارسة قائمة أصلاً — حفظ المنتج من نموذج التعديل
  * يكتب updated_at في كل حفظ — فهو يمر عبر سياسة التحديث نفسها.
  */
-export async function renewProduct(p: { id: string; shop_id: string }): Promise<{ ok: boolean; error?: string }> {
-  const { error } = await supabase
+export async function renewProduct(p: { id: string; shop_id: string; updated_at?: string | null }): Promise<{ ok: boolean; error?: string }> {
+  // الخادم (0012) يختم updated_at بنفسه ويرفع مرة/24 ساعة كحد أقصى:
+  // داخل النافذة ينجح التحديث لكن بلا تقدّم في الطابع، فنقرأ الصف
+  // الراجع ونتحقق أن الرفع حدث فعلاً بدل إعلان نجاح كاذب.
+  const { data, error } = await supabase
     .from("products")
     .update({ updated_at: new Date().toISOString() })
     .eq("id", p.id)
-    .eq("shop_id", p.shop_id);
+    .eq("shop_id", p.shop_id)
+    .select("updated_at")
+    .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  const prev = Date.parse(p.updated_at ?? "");
+  const next = Date.parse((data as { updated_at?: string } | null)?.updated_at ?? "");
+  if (!Number.isNaN(prev) && !Number.isNaN(next) && next <= prev)
+    return { ok: false, error: "renew-too-soon" };
   return { ok: true };
 }
 

@@ -104,7 +104,7 @@ export function RegisterShop({ userId }: { userId: string }) {
   );
 }
 
-type Draft = { id?: string; name: string; category: string; description: string; unit: string; price_syp: string; price_usd: string; stock: string; photo_url: string | null; condition: string; expiry_date: string; prevPriceSyp?: number };
+type Draft = { id?: string; name: string; category: string; description: string; unit: string; price_syp: string; price_usd: string; stock: string; photo_url: string | null; condition: string; expiry_date: string; prevPriceSyp?: number; prevOldPriceSyp?: number | null };
 const empty: Draft = { name: "", category: "خضار", description: "", unit: "كغ", price_syp: "", price_usd: "", stock: "", photo_url: null, condition: "new", expiry_date: "" };
 
 /**
@@ -144,7 +144,8 @@ export async function renewProductForOwner(p: Product, onDone: () => void): Prom
     return void toast.error(`جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً ${renewWaitLabel(blockedUntil)}`);
   if (!canRenewProduct(p.id)) return void toast.error("جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً غداً");
   const res = await renewProduct(p);
-  if (!res.ok) return void toast.error("تعذّر تجديد المنتج");
+  if (!res.ok)
+    return void toast.error(res.error === "renew-too-soon" ? "جدّدت هذا المنتج اليوم — يمكنك تجديده مجدداً غداً" : "تعذّر تجديد المنتج");
   markProductRenewed(p.id);
   toast.success("تم تجديد المنتج — ظهر في أعلى «وصل حديثاً»");
   onDone();
@@ -175,7 +176,7 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
     await renewProductForOwner(p, refresh);
   }
   function startEdit(p: Product) {
-    setDraft({ id: p.id, name: p.name, category: p.category, description: p.description ?? "", unit: p.unit, price_syp: String(p.price_syp), price_usd: String(p.price_usd), stock: String(p.stock), photo_url: p.photo_url, condition: p.condition ?? "new", expiry_date: p.expiry_date ?? "", prevPriceSyp: p.price_syp });
+    setDraft({ id: p.id, name: p.name, category: p.category, description: p.description ?? "", unit: p.unit, price_syp: String(p.price_syp), price_usd: String(p.price_usd), stock: String(p.stock), photo_url: p.photo_url, condition: p.condition ?? "new", expiry_date: p.expiry_date ?? "", prevPriceSyp: p.price_syp, prevOldPriceSyp: p.old_price_syp ?? null });
   }
 
   return (
@@ -189,7 +190,7 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
       <ShopStats shopId={shop.id} products={products.data ?? []} />
       <ShopBookings shopId={shop.id} />
       <ShopWaitlist shopId={shop.id} products={products.data ?? []} />
-      <DebtsSummaryCard />
+      <DebtsSummaryCard scope={{ userId, shopId: shop.id }} />
       {!draft && (
         <Button size="xl" className="w-full" onClick={() => setDraft(empty)}><Plus /> إضافة منتج</Button>
       )}
@@ -219,8 +220,8 @@ function Dashboard({ shop, userId }: { shop: Shop; userId: string }) {
  * تلقائياً عن غير المالكين وعن الدكان قيد الانتظار والمرفوض.
  * البيانات محلية على الجهاز؛ تُقرأ هنا للعرض فقط.
  */
-function DebtsSummaryCard() {
-  const [doc] = useState(() => loadDebts());
+function DebtsSummaryCard({ scope }: { scope: { userId: string; shopId: string } }) {
+  const [doc] = useState(() => loadDebts(scope));
   const t = shopTotals(doc);
   return (
     <section className="space-y-2 rounded-2xl border border-border bg-card p-4 shadow-soft">
@@ -438,7 +439,17 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       // السعر قبل الخصم (93): لا حقل حرّ أبداً — يُؤخذ من السجل السابق
       // فقط: عند تعديل منتج وتخفيض سعره يُحفظ السعر القديم تلقائياً،
       // وعند رفع السعر أو تساويه يُمسح. سعر قديم مختلق يدمّر ثقة السوق.
-      old_price_syp: d.id && d.prevPriceSyp != null && Number(d.price_syp) < d.prevPriceSyp ? d.prevPriceSyp : null,
+      // الخادم (0012) يشتقها من السجل ويتجاهل هذه القيمة؛ تُرسل مطابقة
+      // للاشتقاق نفسه حتى يبقى السلوك صحيحاً قبل تطبيق الترحيل أيضاً:
+      // تخفيض ⇒ السعر السابق، رفع ⇒ مسح، سعر ثابت ⇒ بقاء الخصم القائم
+      // (كان تعديل الاسم وحده يمسحه صامتاً).
+      old_price_syp:
+        d.id && d.prevPriceSyp != null && Number(d.price_syp) < d.prevPriceSyp
+          ? d.prevPriceSyp
+          : d.id && d.prevPriceSyp != null && Number(d.price_syp) === d.prevPriceSyp &&
+              d.prevOldPriceSyp != null && d.prevOldPriceSyp > Number(d.price_syp)
+            ? d.prevOldPriceSyp
+            : null,
     };
     // عمود description موجود في المخطط الحي (تهجير 0006 في المستودع
     // والـjournal + types.ts المولَّد من الحي) — لا مسار احتياط له بعد
