@@ -433,15 +433,16 @@ export function rebookError(
   shop: Pick<Shop, "temp_closed" | "closed_until" | "closed_message"> | null | undefined,
   qty: number,
   expired = false,
+  now: number = Date.now(),
 ): string | null {
   if (!offer || !shop)
     return expired
       ? "هذا المنتج منتهي الصلاحية — أُزيل من البيع ولا يمكن إعادة حجزه"
       : "تعذّر إعادة الحجز — المنتج أو الدكان غير متاح حالياً";
-  if (isProductExpired(offer))
+  if (isProductExpired(offer, now))
     return "هذا المنتج منتهي الصلاحية — أُزيل من البيع ولا يمكن إعادة حجزه";
   if (!isProductAvailable(offer)) return "المنتج نافد حالياً — أُزيل من الحجز، اطلب تنبيهاً عند عودته من صفحته";
-  if (isShopTemporarilyClosed(shop)) return `${tempClosedLabel(shop)} — لا يمكن إعادة الحجز الآن`;
+  if (isShopTemporarilyClosed(shop, now)) return `${tempClosedLabel(shop)} — لا يمكن إعادة الحجز الآن`;
   if (!Number.isFinite(qty) || qty <= 0) return "كمية هذا الحجز غير صالحة — أعد الحجز من صفحة المنتج";
   if (qty > offer.stock)
     return `الكمية المحجوزة (${qty}) أكبر من المتوفر حالياً (${offer.stock}) — عدّل الكمية من صفحة المنتج`;

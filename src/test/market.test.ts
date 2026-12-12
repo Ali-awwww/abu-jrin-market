@@ -169,8 +169,10 @@ describe("QA fix round v1.5.9 (D1–D8)", () => {
     const openShop = { temp_closed: false, closed_until: null, closed_message: null };
     const closedShop = { temp_closed: true, closed_until: "2026-12-10", closed_message: "مسافر" };
     const inStock = { stock: 5 };
-    expect(rebookError(inStock, openShop, 2)).toBeNull();
-    const err = rebookError(inStock, closedShop, 2);
+    // ساعة ثابتة قبل تاريخ العودة — الاختبار لا يموت بمرور الزمن الحقيقي.
+    const now = new Date("2026-12-03T10:00:00Z").getTime();
+    expect(rebookError(inStock, openShop, 2, false, now)).toBeNull();
+    const err = rebookError(inStock, closedShop, 2, false, now);
     expect(err).not.toBeNull();
     expect(err!).toContain("مغلق مؤقتاً");
     expect(err!).toContain("2026-12-10");
@@ -458,7 +460,9 @@ describe("v1.5.10 follow-ups (N1/N4/N5/N8–N10)", () => {
     // عرض حاضر بتاريخ منتهٍ.
     expect(rebookError({ stock: 5, expiry_date: "2020-01-01" }, openShop, 2)).toContain("منتهي");
     // الانتهاء يسبق الإغلاق والنفاد في الرسالة.
-    expect(rebookError({ stock: 5, expiry_date: "2020-01-01" }, closedShop, 2)).toContain("منتهي");
+    expect(
+      rebookError({ stock: 5, expiry_date: "2020-01-01" }, closedShop, 2, false, new Date("2026-12-03T10:00:00Z").getTime()),
+    ).toContain("منتهي");
     expect(rebookError({ stock: 0, expiry_date: "2020-01-01" }, openShop, 2)).toContain("منتهي");
     // غير منتهٍ يبقى كما قبل.
     expect(rebookError({ stock: 5, expiry_date: "2999-01-01" }, openShop, 2)).toBeNull();
