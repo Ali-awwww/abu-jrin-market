@@ -81,3 +81,7 @@ bun run preview
 - الإصدارات: https://github.com/Ali-awwww/abu-jrin-market/releases
 - المشكلات والاقتراحات: https://github.com/Ali-awwww/abu-jrin-market/issues
 - التطوير في Lovable: https://lovable.dev/projects/05b1d69e-6986-4548-8d0b-12e008b4082f
+
+---
+
+© 2026 Ali Abu Mu'adh — All rights reserved.
