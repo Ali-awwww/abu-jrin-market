@@ -78,13 +78,21 @@ CREATE INDEX IF NOT EXISTS market_reports_reporter_created_idx
   ON public.market_reports (reporter_id, created_at DESC);
 
 -- حد معدّل + حارس تطابق (دفاع ثانٍ): 5 بلاغات/ساعة و20/يوم لكل مبلّغ.
+-- SECURITY DEFINER + search_path: سياسة قراءة market_reports للإدارة
+-- فقط، فبدونها يخضع عدّ البلاغات داخل المحفّز لـRLS ويرى المبلّغ
+-- صفراً من بلاغاته فيموت حد المعدل (أثبته فريم باختبار معزول).
+-- الحارس auth.uid() IS NULL لا current_user: داخل SECURITY DEFINER
+-- يصبح current_user مالك الدالة فيتجاوز الحارس كل شيء.
 CREATE OR REPLACE FUNCTION public.check_report_insert()
-RETURNS trigger AS $$
+RETURNS trigger
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
   v_hour int;
   v_day int;
 BEGIN
-  IF current_user NOT IN ('anon', 'authenticated') THEN
+  IF auth.uid() IS NULL THEN
     RETURN NEW;
   END IF;
   IF NEW.product_id IS NOT NULL AND NOT EXISTS (
