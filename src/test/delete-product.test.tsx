@@ -48,7 +48,14 @@ beforeEach(() => {
   deleteEq2.mockResolvedValue({ error: null });
   deleteEq1.mockReturnValue({ eq: deleteEq2 });
   deleteFn.mockReturnValue({ eq: deleteEq1 });
-  updateEq2.mockResolvedValue({ error: null });
+  // renewProduct يقرأ الصف الراجع (.select().maybeSingle()) للتحقق من
+  // الرفع الفعلي، بينما setProductVisible ينتظر السلسلة مباشرة — فالمحاكاة
+  // قابلة للانتظار وتحمل select معاً، والقيمة نفسها للمسارين.
+  const updateResult = { data: { updated_at: new Date().toISOString() }, error: null };
+  updateEq2.mockImplementation(() => ({
+    then: (resolve: (v: typeof updateResult) => void) => resolve(updateResult),
+    select: () => ({ maybeSingle: () => Promise.resolve(updateResult) }),
+  }));
   updateEq1.mockReturnValue({ eq: updateEq2 });
   updateFn.mockReturnValue({ eq: updateEq1 });
   fromFn.mockReturnValue({ delete: deleteFn, update: updateFn });
@@ -158,7 +165,11 @@ describe("delete product", () => {
   });
 
   it("a failed renew reports not-ok", async () => {
-    updateEq2.mockResolvedValue({ error: { message: "row-level security" } });
+    const fail = { data: null, error: { message: "row-level security" } };
+    updateEq2.mockImplementation(() => ({
+      then: (resolve: (v: typeof fail) => void) => resolve(fail),
+      select: () => ({ maybeSingle: () => Promise.resolve(fail) }),
+    }));
     const res = await renewProduct(product);
     expect(res.ok).toBe(false);
     expect(res.error).toBe("row-level security");

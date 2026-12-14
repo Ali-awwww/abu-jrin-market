@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
 import { askAssistant } from "@/lib/assistant";
-import { formatSyp, formatUsd, hasUsdPrice, intlPhone, isProductAvailable, whatsappLink, type Offer } from "@/lib/market";
+import { formatSyp, formatUsd, hasUsdPrice, intlPhone, isProductAvailable, isShopTemporarilyClosed, tempClosedLabel, whatsappLink, type Offer } from "@/lib/market";
 
 type Message = {
   id: string;
@@ -352,6 +352,9 @@ export function Assistant() {
                       // وصفحة المنتج (OfferCard) — منتج نافد بلا أزرار طلب وبلا
                       // سطر مخزون قديم. المتوفر لا يتغير سلوكه إطلاقاً.
                       const out = !isProductAvailable(offer);
+                      // (كونان — v1.5.16): الدكان المغلق مؤقتاً بلا أزرار
+                      // تواصل/حجز في بطاقة المساعد، كـOfferCard تماماً.
+                      const tempClosed = isShopTemporarilyClosed(offer.shop);
                       return (
                       <div
                         key={offer.id}
@@ -363,6 +366,11 @@ export function Assistant() {
                             {out && (
                               <span className="mt-1 inline-block rounded-full bg-destructive px-2 py-0.5 text-xs font-bold text-destructive-foreground">
                                 نافد — لا حجز حالياً
+                              </span>
+                            )}
+                            {tempClosed && (
+                              <span className="mt-1 inline-block rounded-full bg-destructive px-2 py-0.5 text-xs font-bold text-destructive-foreground">
+                                ⏸️ مغلق مؤقتاً
                               </span>
                             )}
                             <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
@@ -391,7 +399,11 @@ export function Assistant() {
                           )}
                         </div>
 
-                        {out ? (
+                        {tempClosed ? (
+                          <p className="rounded-lg bg-muted p-2 text-center text-xs font-bold">
+                            {tempClosedLabel(offer.shop)} — لا حجز حالياً
+                          </p>
+                        ) : out ? (
                           <p className="rounded-lg bg-muted p-2 text-center text-xs font-bold">
                             نفدت الكمية — لا حجز حتى يعود التوفر
                           </p>

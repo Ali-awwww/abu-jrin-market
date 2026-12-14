@@ -9,7 +9,12 @@ export function parseAssistantQuery(text: string): { product?: string | undefine
     "فيه", "في", "تفضل", "ممكن"
   ];
   for (const f of fillers) {
-    clean = clean.replace(new RegExp(f, "g"), " ").trim();
+    // Whole words only (Konan defect 2026-12-14): the bare replace
+    // cut «في» out of «فيتامين» leaving «تامين». Arabic letters are
+    // not \w, so the boundary is "not a letter/digit" on both sides.
+    clean = clean
+      .replace(new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, "gu"), " ")
+      .trim();
   }
   clean = clean.replace(/\s+/g, " ");
 
@@ -21,19 +26,19 @@ export function parseAssistantQuery(text: string): { product?: string | undefine
 
     const questionWords = ["شو", "ما", "وين", "هل", "فيه", "في"];
     if (!before || questionWords.includes(before)) {
-      const cleanShop = after.replace(/^(دكان|محل|سوبرماركت|بقالية)\s*/, "").trim();
+      const cleanShop = after.replace(/^(دكان|محل|سوبرماركت|بقالية)(?=\s|$)\s*/, "").trim();
       return { shop: cleanShop || undefined };
     }
 
-    const cleanShop = before.replace(/^(دكان|محل|سوبرماركت|بقالية)\s*/, "").trim();
-    const cleanProduct = after.replace(/^(عندو|عندها|عندك|عند|فيه|في|بدي|اريد|أريد)\s*/, "").trim();
+    const cleanShop = before.replace(/^(دكان|محل|سوبرماركت|بقالية)(?=\s|$)\s*/, "").trim();
+    const cleanProduct = after.replace(/^(عندو|عندها|عندك|عند|فيه|في|بدي|اريد|أريد)(?=\s|$)\s*/, "").trim();
     return {
       shop: cleanShop || undefined,
       product: cleanProduct || undefined,
     };
   }
 
-  const productRaw = clean.replace(/^(عن|في|عند|بدي|اريد|أريد)\s*/, "").trim();
+  const productRaw = clean.replace(/^(عن|في|عند|بدي|اريد|أريد)(?=\s|$)\s*/, "").trim();
   return {
     product: productRaw || undefined,
   };
