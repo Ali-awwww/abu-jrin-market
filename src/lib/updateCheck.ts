@@ -114,6 +114,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * فيظهر «إصدارك هو الأحدث» لا رسالة تعذّر التحقق؛ والوسم الرقمي
  * (JSON number) يُحوَّل نصاً. رابط APK يُشترط فقط لوسم فيه رقم.
  */
+export function isOfficialApkUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "github.com" &&
+      u.pathname.startsWith("/Ali-awwww/" + REPO_NAME + "/releases/download/");
+  } catch { return false; }
+}
+
 export function parseLatest(data: unknown): LatestRelease | null {
   if (!isRecord(data)) return null;
   const candidates: unknown[] = [];
@@ -135,7 +143,9 @@ export function parseLatest(data: unknown): LatestRelease | null {
           : "";
     const apkUrl = item["apkUrl"];
     const hasDigit = /\d/.test(tag);
-    if (hasDigit && (typeof apkUrl !== "string" || !apkUrl.startsWith("http"))) return null;
+    // v1.5.19 (كونان): رابط APK رسمي فقط — https ومضيف GitHub ومسار
+    // إصدارات هذا المستودع؛ http أو أي مضيف آخر يُرفض كلياً.
+    if (hasDigit && (typeof apkUrl !== "string" || !isOfficialApkUrl(apkUrl))) return null;
     const body = item["body"];
     return {
       repo: REPO_NAME,

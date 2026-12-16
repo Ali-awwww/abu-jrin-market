@@ -93,7 +93,7 @@ describe("v1.5.17 — location only on explicit press (Konan 2026-12-15)", () =>
 });
 
 describe("v1.5.17 — parseLatest non-numeric tag (Konan 2026-12-16)", () => {
-  const item = (tag: unknown, apkUrl: unknown = "https://example.com/app.apk") => ({
+  const item = (tag: unknown, apkUrl: unknown = "https://github.com/Ali-awwww/abu-jrin-market/releases/download/v1.5.19/app-release.apk") => ({
     repo: "abu-jrin-market",
     tag,
     apkUrl,

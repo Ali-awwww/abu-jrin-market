@@ -224,7 +224,7 @@ export function ProductPage() {
       </div>
       {o.old_price_syp != null && o.old_price_syp > o.price_syp && (
         <p className="text-lg text-muted-foreground">
-          السعر قبل الخصم: <span className="line-through">{formatSyp(o.old_price_syp)}</span> · الآن {formatSyp(o.price_syp)}
+          السعر قبل الخصم: <span className="line-through">{formatSyp(o.old_price_syp)}</span> · الآن {formatSyp(o.price_syp)} / {o.unit}
         </p>
       )}
       {/* (183 — v1.5.13): الدولار مخفي حين يكون أقل من سنت؛ وكل سعر وحدة
@@ -236,11 +236,11 @@ export function ProductPage() {
         )}{" "}
         {hasUsdPrice(o.price_usd) ? (
           <>
-            <span className="whitespace-nowrap">{formatSyp(o.price_syp)}</span>{" "}
+            <span className="whitespace-nowrap">{formatSyp(o.price_syp)} / {o.unit}</span>{" "}
             <span className="whitespace-nowrap">· {formatUsd(o.price_usd)} / {o.unit}</span>
           </>
         ) : (
-          <span className="whitespace-nowrap">{formatSyp(o.price_syp)} / {o.unit}</span>
+          <span className="whitespace-nowrap">{formatSyp(o.price_syp)} / {o.unit} / {o.unit}</span>
         )}
       </p>
       {isOwner && (
@@ -295,7 +295,7 @@ export function ProductPage() {
         {fav ? "❤️ محفوظ في مفضلتي" : "🤍 احفظ هذا المنتج في مفضلتي"}
       </button>
 
-      <PriceComparison name={o.name} currentId={o.id} />
+      <PriceComparison name={o.name} unit={o.unit} currentId={o.id} />
       <Link to="/search" search={{ q: o.name, cat: undefined }} className="block rounded-2xl border-2 border-primary bg-card py-3 text-center text-lg font-bold text-primary">
         قارن سعر {o.name} في كل الدكاكين
       </Link>
@@ -329,11 +329,11 @@ export function ProductPage() {
  * متابعة v1.5.8 رقم 1: تُصفّى المنتجات النافدة (79: isProductAvailable —
  * المبدّل + الكمية) — منتج نافد لا يظهر «الأرخص» في المقارنة.
  */
-export function PriceComparison({ name, currentId }: { name: string; currentId: string }) {
+export function PriceComparison({ name, unit, currentId }: { name: string; unit: string; currentId: string }) {
   const q = useQuery({ queryKey: ["compare", name], queryFn: () => fetchOffers({ q: name }) });
   if (q.isLoading) return <p className="text-base text-muted-foreground">جارِ تحميل المقارنة...</p>;
   if (q.isError || !q.data) return null;
-  const rows = sameNameOffers(q.data, name).filter((o) => o.id !== currentId && isProductAvailable(o));
+  const rows = sameNameOffers(q.data, name, unit).filter((o) => o.id !== currentId && isProductAvailable(o));
   if (!rows.length) return null;
   return (
     <section className="rounded-2xl border border-border bg-card p-4 shadow-soft">
@@ -343,7 +343,7 @@ export function PriceComparison({ name, currentId }: { name: string; currentId: 
           <li key={o.id}>
             <Link to="/product/$productId" params={{ productId: o.id }} className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2">
               <span className="text-lg font-bold">🏪 {o.shop.name}</span>
-              <span className="text-lg font-extrabold text-primary">{formatSyp(o.price_syp)}</span>
+              <span className="text-lg font-extrabold text-primary">{formatSyp(o.price_syp)} / {o.unit}</span>
             </Link>
           </li>
         ))}

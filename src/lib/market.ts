@@ -303,9 +303,23 @@ export function normalizeProductName(name: string): string {
 }
 
 /** عروض بنفس اسم المنتج (بعد التطبيع — بلا حساسية لحالة الأحرف، والسلوك العربي محفوظ)، الأرخص أولاً — أساس مقارنة السعر داخل صفحة المنتج. */
-export function sameNameOffers(offers: Offer[], name: string): Offer[] {
+export function sameNameOffers(offers: Offer[], name: string, unit?: string): Offer[] {
   const n = normalizeProductName(name);
-  return offers.filter((o) => normalizeProductName(o.name) === n).sort((a, b) => a.price_syp - b.price_syp);
+  // v1.5.19 (كونان): المقارنة بوحدة المنتج الحالي فقط — سعر الكيس
+  // لا يقارَن بسعر الكغ. بلا وحدة محددة يبقى السلوك القديم.
+  return offers
+    .filter((o) => normalizeProductName(o.name) === n && (unit === undefined || o.unit === unit))
+    .sort((a, b) => a.price_syp - b.price_syp);
+}
+/** v1.5.19 (كونان): أرخص كل (اسم مطبَّع + وحدة) — لا مقارنة عبر الوحدات. */
+export function cheapestIds(offers: Offer[]): Set<string> {
+  const groups = new Map<string, Offer>();
+  for (const o of offers.filter(isProductAvailable)) {
+    const key = normalizeProductName(o.name) + "\u0000" + o.unit;
+    const cur = groups.get(key);
+    if (!cur || o.price_syp < cur.price_syp) groups.set(key, o);
+  }
+  return new Set([...groups.values()].map((o) => o.id));
 }
 export function cheapestId(offers: Offer[]) {
   // الأرخص من المتوفر فقط (79: مبدّل التوفر + الكمية)؛ إن نفد الكل

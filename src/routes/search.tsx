@@ -5,7 +5,7 @@ import { SearchBar } from "@/components/market/SearchBar";
 import { OfferCard } from "@/components/market/OfferCard";
 import { useBuyerLocation } from "@/components/market/useLocation";
 import { NearestButton } from "@/components/market/NearestButton";
-import { CATEGORIES, categoryByName, cheapestId, fetchOffers, nearestId, shopDistance, sortOffers } from "@/lib/market";
+import { CATEGORIES, categoryByName, cheapestIds, fetchOffers, nearestId, shopDistance, sortOffers } from "@/lib/market";
 
 const POPULAR = ["بطاطا", "طماطم", "بصل", "خبز", "سكر", "زيت", "صابون", "لبن", "بيض", "عسل", "زيت زيتون", "علف دجاج", "لحم غنم", "إسمنت"];
 
@@ -41,7 +41,7 @@ function SearchPage() {
     enabled: active,
   });
   const list = sortOffers(offers.data ?? [], sort, pos);
-  const cheap = cheapestId(list);
+  const cheapIds = cheapestIds(list);
   const near = nearestId(list, pos);
   const selectedCategory = categoryByName(cat);
 
@@ -125,7 +125,7 @@ function SearchPage() {
           <NearestButton location={location} />
           <div className="space-y-3">
             {list.map((o) => (
-              <OfferCard key={o.id} offer={o} cheapest={o.id === cheap} nearest={o.id === near} distance={shopDistance(o.shop, pos)} />
+              <OfferCard key={o.id} offer={o} cheapest={cheapIds.has(o.id)} nearest={o.id === near} distance={shopDistance(o.shop, pos)} />
             ))}
             {offers.isSuccess && list.length === 0 && (
               <p className="py-10 text-center text-xl text-muted-foreground">لا يوجد هذا المنتج في دكاكين القرية حالياً</p>

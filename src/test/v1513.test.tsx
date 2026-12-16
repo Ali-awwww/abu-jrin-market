@@ -112,7 +112,7 @@ describe("v1.5.13 — hide sub-cent USD (183)", () => {
     const { container } = render(<OfferCard offer={offer({ price_usd: 0 })} distance={null} />);
     expect(screen.getByText(/ل\.س/)).toBeInTheDocument();
     expect(container.textContent).not.toContain("$");
-    expect(container.textContent).not.toContain("/");
+    expect(container.textContent).toContain("/ كغ"); // v1.5.19: الوحدة مع الليرة دائماً
   });
 
   it("OfferCard with a real USD price shows it glued to the unit on one nowrap line", () => {

@@ -66,7 +66,7 @@ export function OfferCard({
             {offer.old_price_syp != null && offer.old_price_syp > offer.price_syp && (
               <span className="me-2 whitespace-nowrap text-base font-normal text-muted-foreground line-through sm:text-lg">{formatSyp(offer.old_price_syp)}</span>
             )}{" "}
-            <span className="whitespace-nowrap">{formatSyp(offer.price_syp)}</span>
+            <span className="whitespace-nowrap">{formatSyp(offer.price_syp)} / {offer.unit}</span>
           </p>
           {/* (183 — v1.5.13): سطر الدولار مخفي كله حين يكون أقل من سنت —
               الحقل الفارغ يُخزَّن صفراً فكان يظهر «$0.00»؛ والوحدة ملتصقة
