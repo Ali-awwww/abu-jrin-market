@@ -584,7 +584,7 @@ describe("v1.5.14 — version lock", () => {
       version: string;
     };
     expect(CURRENT_VERSION).toBe(pkg.version);
-    expect(CURRENT_VERSION).toBe("1.5.17");
+    expect(CURRENT_VERSION).toBe("1.5.18");
   });
 
   it("updateCheck.ts derives the version from the build define, not a hand-typed string", () => {

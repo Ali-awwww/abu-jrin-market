@@ -320,6 +320,11 @@ export function cheapestId(offers: Offer[]) {
  * «الأرخص اليوم» في الرئيسية: أرخص عرض متوفر لكل منتج — والتجميع
  * بالاسم المطبَّع (O3 — v1.5.12) لا بالاسم الخام: «بطاطا» و«بطاطا »
  * وبألف مختلفة كانت تعطي بطاقتي «أرخص» منفصلتين لنفس المنتج.
+ * ومن v1.5.18 (كونان) التجميع بالاسم المطبَّع + الوحدة معاً: السعر
+ * لكل وحدة (كغ/قطعة/ربطة/لتر/علبة/كيس)، فمقارنة السعر المطلق بين
+ * وحدتين مختلفتين بلا معنى — سكر بسعر كيس كامل أرخص رقمياً من سعر
+ * الكغ عند دكان آخر كان يُقدَّم «الأرخص» ويُخفى أرخص الكغ. الآن
+ * يظهر أرخص كل وحدة، ولا تبتلع وحدةٌ أخرى.
  * (نُقلت من routes/index.tsx إلى هنا لتُختبَر مباشرة بلا وحدة الصفحة.)
  */
 export function cheapestToday(offers: Offer[]): Offer[] {
@@ -327,7 +332,7 @@ export function cheapestToday(offers: Offer[]): Offer[] {
   for (const o of offers) {
     // (79) النافد — بالمبدّل أو بالكمية — لا يظهر «الأرخص اليوم».
     if (!isProductAvailable(o)) continue;
-    const key = normalizeProductName(o.name);
+    const key = `${normalizeProductName(o.name)}\u0000${(o.unit ?? "").trim()}`;
     const cur = best.get(key);
     if (!cur || o.price_syp < cur.price_syp) best.set(key, o);
   }
