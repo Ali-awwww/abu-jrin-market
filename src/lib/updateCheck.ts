@@ -106,23 +106,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** يستخرج عنصر هذا المستودع من رد الواجهة، أو null إن كان الرد سيئاً. */
-function parseLatest(data: unknown): LatestRelease | null {
+/**
+ * يستخرج عنصر هذا المستودع من رد الواجهة، أو null إن كان الرد سيئاً
+ * أو المستودع غائباً منه. شكل الرد الحي: `latest` كائن واحد و`apps`
+ * مصفوفة (الشكل القديم: `latest` مصفوفة) — يُقبل الشكلان.
+ * وسم غير رقمي (كونان 2026-12-16) لا يُرفض كخطأ: يُعاد كما هو
+ * فيظهر «إصدارك هو الأحدث» لا رسالة تعذّر التحقق؛ والوسم الرقمي
+ * (JSON number) يُحوَّل نصاً. رابط APK يُشترط فقط لوسم فيه رقم.
+ */
+export function parseLatest(data: unknown): LatestRelease | null {
   if (!isRecord(data)) return null;
+  const candidates: unknown[] = [];
   const latest = data["latest"];
-  if (!Array.isArray(latest)) return null;
-  for (const item of latest) {
+  if (Array.isArray(latest)) candidates.push(...latest);
+  else if (isRecord(latest)) candidates.push(latest);
+  const apps = data["apps"];
+  if (Array.isArray(apps)) candidates.push(...apps);
+  if (candidates.length === 0) return null;
+  for (const item of candidates) {
     if (!isRecord(item)) continue;
     if (item["repo"] !== REPO_NAME) continue;
-    const tag = item["tag"];
+    const rawTag = item["tag"];
+    const tag =
+      typeof rawTag === "string"
+        ? rawTag.trim()
+        : typeof rawTag === "number" && Number.isFinite(rawTag)
+          ? String(rawTag)
+          : "";
     const apkUrl = item["apkUrl"];
-    if (typeof tag !== "string" || tag.trim().length === 0) return null;
-    if (typeof apkUrl !== "string" || !apkUrl.startsWith("http")) return null;
+    const hasDigit = /\d/.test(tag);
+    if (hasDigit && (typeof apkUrl !== "string" || !apkUrl.startsWith("http"))) return null;
     const body = item["body"];
     return {
       repo: REPO_NAME,
       tag,
-      apkUrl,
+      apkUrl: typeof apkUrl === "string" ? apkUrl : "",
       body: typeof body === "string" ? body : "",
     };
   }

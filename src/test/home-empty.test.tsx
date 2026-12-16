@@ -12,7 +12,13 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 vi.mock("@/components/market/useLocation", () => ({
-  useBuyerLocation: () => [36.0475, 37.4508] as [number, number],
+  useBuyerLocation: () => ({
+    pos: [36.0475, 37.4508] as [number, number],
+    located: false,
+    locating: false,
+    locationError: null,
+    requestLocation: vi.fn(),
+  }),
 }));
 
 vi.mock("@/components/market/MapBox", () => ({

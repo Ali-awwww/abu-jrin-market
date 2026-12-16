@@ -4,6 +4,7 @@ import { useState } from "react";
 import { SearchBar } from "@/components/market/SearchBar";
 import { OfferCard } from "@/components/market/OfferCard";
 import { useBuyerLocation } from "@/components/market/useLocation";
+import { NearestButton } from "@/components/market/NearestButton";
 import { CATEGORIES, categoryByName, cheapestId, fetchOffers, nearestId, shopDistance, sortOffers } from "@/lib/market";
 
 const POPULAR = ["بطاطا", "طماطم", "بصل", "خبز", "سكر", "زيت", "صابون", "لبن", "بيض", "عسل", "زيت زيتون", "علف دجاج", "لحم غنم", "إسمنت"];
@@ -30,7 +31,8 @@ export const Route = createFileRoute("/search")({
 
 function SearchPage() {
   const { q, cat } = Route.useSearch();
-  const pos = useBuyerLocation();
+  const location = useBuyerLocation();
+  const pos = location.pos;
   const [sort, setSort] = useState<"price" | "distance">("price");
   const active = !!(q || cat);
   const offers = useQuery({
@@ -94,12 +96,13 @@ function SearchPage() {
               💰 الأرخص أولاً
             </button>
             <button
-              onClick={() => setSort("distance")}
+              onClick={() => { setSort("distance"); if (!location.located) location.requestLocation(); }}
               className={`h-12 rounded-xl text-lg font-bold ${sort === "distance" ? "bg-primary text-primary-foreground" : "border border-border bg-card"}`}
             >
               📍 الأقرب أولاً
             </button>
           </div>
+          <NearestButton location={location} />
           <div className="space-y-3">
             {list.map((o) => (
               <OfferCard key={o.id} offer={o} cheapest={o.id === cheap} nearest={o.id === near} distance={shopDistance(o.shop, pos)} />

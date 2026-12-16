@@ -1,0 +1,31 @@
+import { describe, expect, it, vi } from "vitest";
+
+// فشل جلب العروض لا يجعل المساعد يدّعي قاعدة فارغة (كونان 2026-12-16).
+const mockFetchOffers = vi.hoisted(() => vi.fn());
+const mockInvoke = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/market", () => ({ fetchOffers: mockFetchOffers }));
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { functions: { invoke: mockInvoke } },
+}));
+
+import { askAssistant } from "@/lib/assistant";
+
+describe("v1.5.17 — assistant distinguishes fetch failure from empty database", () => {
+  it("fetchOffers rejection returns an honest reply and never calls the AI with a false empty context", async () => {
+    mockFetchOffers.mockRejectedValue(new Error("network down"));
+    const res = await askAssistant("فيه بطاطا؟", []);
+    expect(res.offers).toEqual([]);
+    expect(res.reply).toContain("تعذّر جلب منتجات السوق");
+    expect(res.reply).not.toContain("فارغة");
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it("genuinely empty offers still reach the assistant as empty", async () => {
+    mockFetchOffers.mockResolvedValue([]);
+    mockInvoke.mockResolvedValue({ data: { reply: "لا منتجات حالياً" }, error: null });
+    const res = await askAssistant("فيه بطاطا؟", []);
+    expect(res.reply).toBe("لا منتجات حالياً");
+    const body = mockInvoke.mock.calls.at(-1)?.[1]?.body as { context: string };
+    expect(body.context).toContain("فارغة");
+  });
+});

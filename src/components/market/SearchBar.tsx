@@ -39,7 +39,14 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
         rec.lang = VOICE_LOCALE;
         rec.interimResults = false;
         rec.maxAlternatives = 1;
+        // حارس محاولة واحدة للبديل: يُضبط قبل إعادة البدء بـ ar-SA،
+        // فإذا رُفضت هي أيضاً لا يدخل فرع البديل ثانية بلا سقف.
+        let triedFallback = false;
+        // حدث onend الخاص بالجلسة الأولى يصل بعد onerror؛ إن بدأ
+        // البديل قبله فهو حدث قديم لا يجوز أن يُطفئ حالة الاستماع.
+        let awaitingStaleEnd = false;
         rec.onresult = (e) => {
+          awaitingStaleEnd = false;
           const text = e.results?.[0]?.[0]?.transcript?.trim();
           if (text) {
             setQ(text);
@@ -49,21 +56,35 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
           }
         };
         rec.onerror = (e) => {
+          awaitingStaleEnd = false;
           setListening(false);
           if (e.error === "not-allowed") setVoiceMsg("لم تسمح بالميكروفون — فعّل الإذن من إعدادات المتصفح");
           else if (e.error === "network") setVoiceMsg("تعذّر الاتصال بخدمة التعرّف الصوتي — تحقق من الاتصال وحاول مجدداً");
-          else if (e.error === "language-not-supported") {
-            // بديل: جرّب ar-SA إن رفضت الخدمة ar-SY.
+          else if (e.error === "language-not-supported" && !triedFallback) {
+            // بديل واحد فقط: جرّب ar-SA إن رفضت الخدمة ar-SY.
+            triedFallback = true;
             rec.lang = VOICE_FALLBACK_LOCALE;
             try {
               rec.start();
+              awaitingStaleEnd = true;
+              setListening(true);
+              setVoiceMsg("جارٍ الاستماع… تحدث الآن");
               return;
             } catch {
               setVoiceMsg("البحث الصوتي غير مدعوم بهذه اللغة في هذا المتصفح — اكتب البحث");
             }
+          } else if (e.error === "language-not-supported") {
+            // رُفض البديل أيضاً: رسالة واحدة، ولا إعادة بدء ثالثة.
+            setVoiceMsg("البحث الصوتي غير مدعوم بهذه اللغة في هذا المتصفح — اكتب البحث");
           } else setVoiceMsg("تعذّر البحث الصوتي — حاول مجدداً أو اكتب البحث");
         };
-        rec.onend = () => setListening(false);
+        rec.onend = () => {
+          if (awaitingStaleEnd) {
+            awaitingStaleEnd = false;
+            return;
+          }
+          setListening(false);
+        };
         setListening(true);
         setVoiceMsg("جارٍ الاستماع… تحدث الآن");
         rec.start();

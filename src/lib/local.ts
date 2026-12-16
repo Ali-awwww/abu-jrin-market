@@ -24,12 +24,14 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJson(key: string, value: unknown): void {
+function writeJson(key: string, value: unknown): boolean {
   try {
-    if (typeof localStorage === "undefined") return;
+    if (typeof localStorage === "undefined") return false;
     localStorage.setItem(PREFIX + key, JSON.stringify(value));
+    return true;
   } catch {
     // التخزين ممتلئ أو محظور: الميزة تتوقف بصمت دون كسر التطبيق.
+    return false;
   }
 }
 
@@ -66,8 +68,16 @@ export function setDataSaver(value: boolean): void {
 export function isComfortableView(): boolean {
   return readBool("comfortable-view");
 }
+/** حدث يُطلق عند تبديل «عرض مريح» فيتبدّل الصنف فوراً بلا تحديث صفحة (كونان 2026-12-16). */
+export const COMFORTABLE_VIEW_EVENT = "abu-jrin:comfortable-view";
+
 export function setComfortableView(value: boolean): void {
   writeBool("comfortable-view", value);
+  try {
+    window.dispatchEvent(new CustomEvent(COMFORTABLE_VIEW_EVENT, { detail: value }));
+  } catch {
+    // بلا نافذة (خادم): الحفظ المحلي وحده يكفي.
+  }
 }
 
 /* ---------- المفضلة (84) ---------- */
@@ -246,7 +256,13 @@ export function checkReopenedShops(
         title: `فتح ${s.name}`,
         body: `دكان ${s.name} فتح مجدداً — يمكنك الحجز والتواصل معه الآن.`,
       });
-      if (created) added++;
+      if (created) {
+        added++;
+      } else {
+        // كُتم التنبيه بمنع التكرار (24 ساعة): يبقى الطلب حتى
+        // يُنبَّه فعلاً، وإلا ضاع التنبيه للأبد (كونان 2026-12-16).
+        remaining.push(id);
+      }
     } else {
       remaining.push(id);
     }
@@ -282,11 +298,15 @@ export function checkRestocked(product: { id: string; name: string; stock: numbe
     title: `عاد «${product.name}» للتوفر`,
     body: `المنتج «${product.name}» متوفر مجدداً — يمكنك حجزه الآن.`,
   });
+  // لا حذف من الانتظار إن كُتم التنبيه بمنع التكرار (رجع null):
+  // منتج عاد ونفد وأُعيد طلبه ثم عاد خلال 24 ساعة كان يُكتم
+  // تنبيهه ويُحذف طلبه معاً فلا تنبيه لاحقاً أبداً (كونان 2026-12-16).
+  if (created == null) return false;
   writeJson(
     "waitlist-products",
     loadWaitlistProductIds().filter((id) => id !== product.id),
   );
-  return created != null;
+  return true;
 }
 
 /* ---------- الحجوزات — النسخة المحلية للمشتري (81/103/113) ---------- */
@@ -803,6 +823,35 @@ export function applyLocalReschedule(
 }
 
 /**
+ * استعادة حجز واحد فقط من لقطة ما قبل الكتابة المتفائلة عند فشل
+ * الخادم (كونان 2026-12-16): كتابة القائمة كاملة من اللقطة كانت
+ * تمحو أي تغيير متزامن آخر (حجز جديد أو حالة أخرى) حدث أثناء
+ * انتظار الخادم. هنا يُدمج الحجز المستهدف وحده في القائمة الحالية.
+ */
+export function restoreLocalBooking(
+  current: LocalBooking[],
+  snapshot: LocalBooking[],
+  id: string,
+): LocalBooking[] {
+  const prev = snapshot.find((b) => b.id === id);
+  if (!prev) return current;
+  if (!current.some((b) => b.id === id)) return [...current, prev];
+  return current.map((b) => (b.id === id ? prev : b));
+}
+
+/** كالسابق لصف خادم في ذاكرة الاستعلام: صف واحد فقط يُستعاد. */
+export function restoreServerBookingRow(
+  current: ServerBookingRow[],
+  snapshot: ServerBookingRow[],
+  serverId: string,
+): ServerBookingRow[] {
+  const prev = snapshot.find((r) => r.id === serverId);
+  if (!prev) return current;
+  if (!current.some((r) => r.id === serverId)) return [...current, prev];
+  return current.map((r) => (r.id === serverId ? prev : r));
+}
+
+/**
  * وقت الاستلام الحقيقي بالمللي ثانية (D1): الطابع المخزّن أولاً،
  * ثم استنتاج التسمية العربية من تاريخ الإنشاء (حجوزات قديمة بلا
  * طابع — «اليوم بعد ساعة» تعني ساعة بعد إنشائها)، ثم Date.parse
@@ -881,12 +930,23 @@ export function loadDebts(scope?: DebtsScope): DebtsDoc {
     if (legacy != null) {
       try {
         const valid = validateDebtsDoc(legacy);
-        writeJson(key, valid);
-        removeJson(LEGACY_DEBTS_KEY);
+        // لا يُحذف المفتاح القديم إلا بعد كتابة ناجحة مُتحقق منها
+        // بالقراءة الراجعة (كونان 2026-12-16): كتابة فاشلة (تخزين
+        // ممتلئ/محظور) كانت تحذف الأصل وتضيّع الدفتر نهائياً.
+        if (writeJson(key, valid)) {
+          const back = readJson<DebtsDoc | null>(key, null);
+          let verified = false;
+          try {
+            verified = back != null && JSON.stringify(validateDebtsDoc(back)) === JSON.stringify(valid);
+          } catch {
+            verified = false;
+          }
+          if (verified) removeJson(LEGACY_DEBTS_KEY);
+        }
         return valid;
       } catch {
-        // دفتر قديم فاسد: لا يُرحَّل ولا يُعرض.
-        removeJson(LEGACY_DEBTS_KEY);
+        // دفتر قديم فاسد: لا يُرحَّل ولا يُعرض ولا يُحذف — حذفه
+        // يضيّع أي فرصة استرجاع، وبقاؤه لا يعرضه لأي حساب.
       }
     }
   }

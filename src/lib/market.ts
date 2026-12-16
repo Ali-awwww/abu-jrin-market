@@ -357,6 +357,9 @@ export function intlPhone(phone: string) {
   let d = phone.replace(/\D/g, "");
   if (d.startsWith("00")) d = d.slice(2);
   if (d.startsWith("0")) d = "963" + d.slice(1);
+  // صفر الجذع بعد رمز الدولة (+963 0944…) يُحذف (كونان 2026-12-16):
+  // كان يُخزَّن الرقم بصفر زائد فلا يصل واتساب ولا يطابق صاحبه.
+  if (d.startsWith("9630")) d = "963" + d.slice(4);
   return d;
 }
 
@@ -912,6 +915,32 @@ export async function deleteProduct(p: { id: string; shop_id: string; photo_url:
       console.warn("تعذّر حذف صورة المنتج بعد حذف صفه:", p.id, p.photo_url, photoError.message);
     }
   }
+  return { ok: true };
+}
+
+/**
+ * قرار المشرف في دكان بانتظار الموافقة: موافقة أو رفض.
+ * الحارس: التحديث مقيّد بالمعرّف وبشرط status='pending' معاً، فهو
+ * تحديث ذرّي واحد — من قائمة قديمة (تبويب ثانٍ أو مشرف آخر سبق
+ * بالقرار) لا يستطيع الرفض قلب دكان معتمد إلى مرفوض ولا العكس.
+ * نقرأ الصفوف المعدّلة فعلاً (.select("id")): صفر صفوف يعني أن
+ * الحالة تغيّرت قبل هذا القرار، فيرجع error="already-decided"
+ * بدل إعلان نجاح كاذب، والمستدعي يعرض رسالة صادقة ويحدّث القائمة.
+ * سياسة "admin reads all shops" تتيح للمشرف رؤية الصف بعد القرار
+ * أياً كانت حالته الجديدة، فالصف الراجع دليل تعديل فعلي.
+ */
+export async function decidePendingShop(
+  id: string,
+  decision: "approved" | "rejected",
+): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase
+    .from("shops")
+    .update({ status: decision })
+    .eq("id", id)
+    .eq("status", "pending")
+    .select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "already-decided" };
   return { ok: true };
 }
 

@@ -52,7 +52,13 @@ export async function askAssistant(
   try {
     allOffers = await fetchOffers({});
   } catch (err) {
+    // فشل الجلب ليس قاعدة فارغة (كونان 2026-12-16): لا نرسل للمساعد
+    // سياقاً كاذباً «لا منتجات» بل نرد بصدق أن الجلب تعذّر الآن.
     console.error("Assistant fetch offers error:", err);
+    return {
+      reply: "تعذّر جلب منتجات السوق الآن — تحقق من اتصالك وحاول مجدداً بعد قليل.",
+      offers: [],
+    };
   }
 
   let context = "قاعدة البيانات فارغة ولا توجد منتجات مسجلة حالياً.";

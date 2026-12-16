@@ -8,7 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { availablePickupOptions, bookingLink, fetchOffers, fetchProduct, fetchShops, isProductExpired, isRebookGone, isShopTemporarilyClosed, pickupTimeToMs, rebookError } from "@/lib/market";
 import {
-  applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, BOOKING_STATUS_LABEL, insertBookingRowOnServer, loadBookings, mergeServerBookingStatuses, newRebookBooking, persistBookings, retryOrphanBookings, saveBooking, upcomingBookingReminders,
+  applyLocalReschedule, applyLocalStatus, applyOptimisticReschedule, applyOptimisticStatus, BOOKING_STATUS_LABEL, insertBookingRowOnServer, loadBookings, mergeServerBookingStatuses, newRebookBooking, persistBookings, restoreLocalBooking, restoreServerBookingRow, retryOrphanBookings, saveBooking, upcomingBookingReminders,
   type BookingStatus, type LocalBooking, type ServerBookingRow,
 } from "@/lib/local";
 
@@ -198,8 +198,10 @@ function BookingsPage() {
       if (prev) qc.setQueryData(key, applyOptimisticStatus(prev, serverId, status));
       const { error } = await supabase.from("bookings").update({ status }).eq("id", serverId);
       if (error) {
-        persistBookings(prevLocal);
-        if (prev) qc.setQueryData(key, prev);
+        // استعادة الحجز المستهدف فقط لا القائمة كلها من لقطة قديمة
+        // (كونان 2026-12-16): تغيير متزامن آخر لا يُمحى.
+        persistBookings(restoreLocalBooking(loadBookings(), prevLocal, id));
+        if (prev) qc.setQueryData(key, restoreServerBookingRow(qc.getQueryData<ServerBookingRow[]>(key) ?? prev, prev, serverId));
         toast.error("تعذّر تحديث الحالة عند المالك — بقيت الحالة السابقة");
       } else void qc.invalidateQueries({ queryKey: ["my-bookings"] });
     }
@@ -336,6 +338,7 @@ function BookingsPage() {
                         // + «بانتظار التأكيد»؛ وعند فشل الخادم تُستعاد
                         // الذاكرة السابقة فيعود العرض لحقيقة الخادم.
                         const key = ["my-bookings", user?.id] as const;
+                        const serverId = b.serverId;
                         const prevRows = qc.getQueryData<ServerBookingRow[]>(key);
                         if (prevRows)
                           qc.setQueryData(
@@ -350,8 +353,8 @@ function BookingsPage() {
                           .then(
                             ({ error }) => {
                               if (error) {
-                                persistBookings(prevLocal);
-                                if (prevRows) qc.setQueryData(key, prevRows);
+                                persistBookings(restoreLocalBooking(loadBookings(), prevLocal, b.id));
+                                if (prevRows) qc.setQueryData(key, restoreServerBookingRow(qc.getQueryData<ServerBookingRow[]>(key) ?? prevRows, prevRows, serverId));
                                 toast.error("تعذّر تحديث الموعد عند المالك — بقي الموعد السابق");
                                 refresh();
                                 return;
@@ -360,8 +363,8 @@ function BookingsPage() {
                               toast.success("تمت إعادة الجدولة — أرسل رسالة واتساب جديدة للمالك ليؤكدها");
                             },
                             () => {
-                              persistBookings(prevLocal);
-                              if (prevRows) qc.setQueryData(key, prevRows);
+                              persistBookings(restoreLocalBooking(loadBookings(), prevLocal, b.id));
+                              if (prevRows) qc.setQueryData(key, restoreServerBookingRow(qc.getQueryData<ServerBookingRow[]>(key) ?? prevRows, prevRows, serverId));
                               toast.error("تعذّر تحديث الموعد عند المالك — بقي الموعد السابق");
                               refresh();
                             },

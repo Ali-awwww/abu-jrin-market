@@ -69,6 +69,15 @@ if (typeof globalThis.addEventListener === "function") {
   );
 }
 
+/**
+ * يطبع خطأً مستهلَكاً دون إعادة تسجيله (كونان 2026-12-16): طباعته
+ * عبر console.error المغلّفة كانت تعيده بمهلة 5 ثوانٍ جديدة فيخفي
+ * أخطاء لاحقة. هنا الطباعة بالأصلية مباشرة مع التوسيع نفسه.
+ */
+export function logErrorWithoutRecording(error: unknown): void {
+  originalConsoleError(isErrorLike(error) ? describeError(error) : error);
+}
+
 export function consumeLastCapturedError(): unknown {
   if (!lastCapturedError) return undefined;
   if (Date.now() - lastCapturedError.at > TTL_MS) {

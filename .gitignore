@@ -38,3 +38,5 @@ android/
 
 # Environment secrets (لا تُلتزم ملفات البيئة أبداً — القيم في أسرار GitHub)
 .env
+.env.*
+!.env.example

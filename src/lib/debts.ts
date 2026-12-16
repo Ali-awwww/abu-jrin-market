@@ -199,7 +199,7 @@ export function validateCustomer(name: string, phone: string): { name: string; p
   // م3: الهاتف المشرقي (٠٩٤٤…) يُطبَّع غربياً قبل intlPhone — وإلا
   // أسقطه ‎\D‎ فصار رقماً فارغاً.
   const intl = intlPhone(normalizeNumericInput(phone));
-  if (!/^963\d{9,10}$/.test(intl)) throw new RangeError("أدخل رقم هاتف سوري صحيح");
+  if (!/^963[1-9]\d{8,9}$/.test(intl)) throw new RangeError("أدخل رقم هاتف سوري صحيح");
   return { name: cleanName, phone: intl };
 }
 

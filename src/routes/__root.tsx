@@ -14,7 +14,7 @@ import { BottomNav } from "@/components/market/BottomNav";
 import UpdateBanner from "@/components/UpdateBanner";
 import { Assistant } from "@/components/Assistant";
 import { Toaster } from "@/components/ui/sonner";
-import { isComfortableView } from "@/lib/local";
+import { useComfortableView } from "@/components/market/useComfortableView";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
@@ -123,9 +123,9 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  // العرض المريح (107): صنف على الغلاف يكبّر الخط والأزرار؛ يُقرأ عند
-  // كل تحميل — تغييره في «حسابي» يسري بعد تحديث الصفحة.
-  const comfortable = isComfortableView();
+  // العرض المريح (107): صنف على الغلاف يكبّر الخط والأزرار؛ تبديله
+  // في «حسابي» يسري فوراً في الصفحة نفسها (كونان 2026-12-16).
+  const comfortable = useComfortableView();
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}

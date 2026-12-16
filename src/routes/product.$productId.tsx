@@ -6,6 +6,7 @@ import { OfferCard } from "@/components/market/OfferCard";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
 import { ProductImage } from "@/components/market/ProductImage";
 import { useBuyerLocation } from "@/components/market/useLocation";
+import { NearestButton } from "@/components/market/NearestButton";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,8 @@ const REPORT_REASONS = ["سعر خادع", "الصورة ليست للمنتج",
 
 function ProductPage() {
   const { productId } = Route.useParams();
-  const pos = useBuyerLocation();
+  const location = useBuyerLocation();
+  const pos = location.pos;
   const q = useQuery({ queryKey: ["product", productId], queryFn: () => fetchProduct(productId) });
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -233,6 +235,7 @@ function ProductPage() {
       {isOwner && (
         <PhotoReminder productId={o.id} updatedAt={o.updated_at} hasPhoto={!!o.photo_url} onUpdateNow={() => navigate({ to: "/my-shop" })} />
       )}
+      <NearestButton location={location} />
       <OfferCard offer={o} distance={shopDistance(o.shop, pos)} />
 
       {/* الحجز للاستلام (81): كمية + وقت استلام، ثم رسالة واتساب جاهزة. */}

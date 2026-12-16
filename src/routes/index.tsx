@@ -8,11 +8,13 @@ import { DemoBadge } from "@/components/market/DemoBadge";
 import { OpenBadge } from "@/components/market/OpenBadge";
 import { ProductImage } from "@/components/market/ProductImage";
 import { useBuyerLocation } from "@/components/market/useLocation";
+import { NearestButton } from "@/components/market/NearestButton";
+import { useComfortableView } from "@/components/market/useComfortableView";
 import { useAuth } from "@/lib/auth";
 import {
   CATEGORIES, cacheAgeLabel, cheapestToday, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, hasUsdPrice, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
 } from "@/lib/market";
-import { checkFollowedShopNewProducts, checkReopenedShops, isComfortableView, loadFavorites } from "@/lib/local";
+import { checkFollowedShopNewProducts, checkReopenedShops, loadFavorites } from "@/lib/local";
 
 
 export const Route = createFileRoute("/")({
@@ -62,8 +64,9 @@ function OfferMiniCard({ o }: { o: Offer }) {
 
 export function Home() {
   const { user } = useAuth();
-  const pos = useBuyerLocation();
-  const comfortable = isComfortableView();
+  const location = useBuyerLocation();
+  const pos = location.pos;
+  const comfortable = useComfortableView();
   const offers = useQuery({ queryKey: ["offers", "all"], queryFn: () => fetchOffers({}) });
   const shops = useQuery({ queryKey: ["shops"], queryFn: fetchShops });
   // النسخة المحفوظة دون اتصال (92): عند فشل الجلب تُعرض آخر نسخة
@@ -185,6 +188,7 @@ export function Home() {
 
       <section>
         <h2 className="mb-3 text-xl font-bold">🏪 الدكاكين القريبة منك</h2>
+        <div className="mb-3"><NearestButton location={location} /></div>
         {shops.isError && !offlineShops && (
           <p className="text-destructive">تعذّر تحميل الدكاكين — تحقق من الاتصال وحاول مجدداً</p>
         )}

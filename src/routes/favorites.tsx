@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { OfferCard } from "@/components/market/OfferCard";
 import { useBuyerLocation } from "@/components/market/useLocation";
+import { NearestButton } from "@/components/market/NearestButton";
 import { fetchOffers, fetchShops, shopDistance } from "@/lib/market";
 import { loadFavorites } from "@/lib/local";
 
@@ -25,7 +26,8 @@ export const Route = createFileRoute("/favorites")({
  * تبديل الجهاز يفقدها — موضّح أدناه لا مفاجأة.
  */
 function FavoritesPage() {
-  const pos = useBuyerLocation();
+  const location = useBuyerLocation();
+  const pos = location.pos;
   const fav = loadFavorites();
   const offers = useQuery({ queryKey: ["offers", "all"], queryFn: () => fetchOffers({}) });
   const shops = useQuery({ queryKey: ["shops"], queryFn: fetchShops });
@@ -37,10 +39,11 @@ function FavoritesPage() {
       <h1 className="text-2xl font-extrabold">❤️ مفضلتي</h1>
       <p className="text-base text-muted-foreground">محفوظة على هذا الجهاز فقط — إن مسحت بيانات المتصفح أو بدّلت جهازك ستفقدها.</p>
 
+      <NearestButton location={location} />
       <h2 className="text-xl font-bold">المنتجات المحفوظة</h2>
       {offers.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
       {offers.isError && <p className="text-destructive">تعذّر تحميل المنتجات — تحقق من الاتصال وحاول مجدداً</p>}
-      {!offers.isLoading && favOffers.length === 0 && (
+      {!offers.isLoading && !offers.isError && favOffers.length === 0 && (
         <p className="text-muted-foreground">لا منتجات محفوظة بعد — اضغط قلب 🤍 على أي منتج ليظهر هنا.</p>
       )}
       <div className="space-y-3">
@@ -52,7 +55,7 @@ function FavoritesPage() {
       <h2 className="text-xl font-bold">الدكاكين المحفوظة</h2>
       {shops.isLoading && <p className="text-muted-foreground">جارِ التحميل...</p>}
       {shops.isError && <p className="text-destructive">تعذّر تحميل الدكاكين — تحقق من الاتصال وحاول مجدداً</p>}
-      {!shops.isLoading && favShops.length === 0 && (
+      {!shops.isLoading && !shops.isError && favShops.length === 0 && (
         <p className="text-muted-foreground">لا دكاكين محفوظة بعد — اضغط «احفظ الدكان» في صفحة أي دكان.</p>
       )}
       <ul className="space-y-2">

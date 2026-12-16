@@ -1,10 +1,11 @@
+import { useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import type { Shop } from "@/lib/market";
+import { decidePendingShop, type Shop } from "@/lib/market";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({
@@ -56,20 +57,10 @@ function Admin() {
       </main>
     );
 
-  async function approve(id: string) {
-    const { error } = await supabase.from("shops").update({ status: "approved" }).eq("id", id);
-    if (error) return void toast.error("تعذرت الموافقة");
-    toast.success("تمت الموافقة على الدكان");
+  function refreshShops() {
     qc.invalidateQueries({ queryKey: ["pending-shops"] });
     qc.invalidateQueries({ queryKey: ["shops"] });
   }
-  async function reject(id: string) {
-    const { error } = await supabase.from("shops").update({ status: "rejected" }).eq("id", id);
-    if (error) return void toast.error("تعذر الرفض");
-    toast.success("تم رفض الطلب");
-    qc.invalidateQueries({ queryKey: ["pending-shops"] });
-  }
-    
 
   return (
     <main className="space-y-4 px-4 pt-6">
@@ -81,8 +72,7 @@ function Admin() {
           <p>👤 {s.owner_name}</p>
           <p dir="ltr" className="text-right">📞 {s.phone}</p>
           <p>📍 {s.address || "—"} {s.lat != null && "(محدد على الخريطة)"}</p>
-          <Button size="xl" className="mt-2 w-full" onClick={() => approve(s.id)}>موافقة</Button>
-          <Button size="xl" variant="destructive"  className="mt-2 w-full" onClick={() => reject(s.id)}>رفض</Button>
+          <ShopDecisionButtons shopId={s.id} onRefresh={refreshShops} />
         </div>
       ))}
       <section className="space-y-2">
@@ -116,5 +106,50 @@ function Admin() {
         ))}
       </section>
     </main>
+  );
+}
+
+/**
+ * زرّا موافقة/رفض دكان بانتظار القرار.
+ * حالة تنفيذ واحدة تعطّل الزرّين معاً أثناء تنفيذ أيٍّ منهما، فلا
+ * ينطلق تحديثان متسابقان (موافقة ثم رفض سريعاً) تحسمهما آخر
+ * استجابة. الحارس ref يمنع أيضاً نقرة ثانية قبل إعادة الرسم.
+ * decidePendingShop نفسها مقيّدة بـ status='pending' وتفحص الصفوف
+ * المعدّلة: إن تغيّرت الحالة قبل القرار تظهر رسالة صادقة وتُحدَّث
+ * القائمة، بلا رسالة نجاح كاذبة. يُعاد تفعيل الزرّين عند الانتهاء
+ * نجاحاً أو فشلاً.
+ */
+export function ShopDecisionButtons({ shopId, onRefresh }: { shopId: string; onRefresh: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+
+  async function decide(decision: "approved" | "rejected") {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      const res = await decidePendingShop(shopId, decision);
+      if (!res.ok) {
+        if (res.error === "already-decided") {
+          toast.error("تغيّرت حالة هذا الدكان قبل قرارك — حدّثنا القائمة");
+          onRefresh();
+        } else {
+          toast.error(decision === "approved" ? "تعذرت الموافقة" : "تعذر الرفض");
+        }
+        return;
+      }
+      toast.success(decision === "approved" ? "تمت الموافقة على الدكان" : "تم رفض الطلب");
+      onRefresh();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Button size="xl" className="mt-2 w-full" disabled={busy} onClick={() => decide("approved")}>موافقة</Button>
+      <Button size="xl" variant="destructive" className="mt-2 w-full" disabled={busy} onClick={() => decide("rejected")}>رفض</Button>
+    </>
   );
 }

@@ -43,6 +43,12 @@ export function Assistant() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const voiceStatusTimerRef = useRef<number | null>(null);
   const nativeStopRequestedRef = useRef(false);
+  // (كونان): مرآة فورية لحالة الفتح — حالة React تتأخر عن الإغلاق،
+  // والرد/النص المتعرَّف قد يصلان بين الإغلاق وإعادة الرسم.
+  const isOpenRef = useRef(false);
+  // إغلاق اللوحة يلغي التسجيل: نص يصل بعد الإغلاق لا يُرسل تلقائياً.
+  const recordingCancelledRef = useRef(false);
+  const recordingActiveRef = useRef(false);
   const ttsLangCheckedRef = useRef(false);
   const ttsLangSupportedRef = useRef(true);
 
@@ -64,23 +70,65 @@ export function Assistant() {
     }
   };
 
+  // cancel=true عند إغلاق اللوحة: يوقف الميكروفون ويلغي أي نص
+  // متعرَّف يصل بعدها. الإيقاف اليدوي بزر الميكروفون يبقي الإرسال.
+  const stopRecording = async (cancel = false) => {
+    if (cancel) recordingCancelledRef.current = true;
+    const wasActive = recordingActiveRef.current;
+    recordingActiveRef.current = false;
+    if (Capacitor.isNativePlatform()) {
+      if (wasActive) {
+        nativeStopRequestedRef.current = true;
+        try {
+          await SpeechRecognition.stop();
+        } catch {
+          // Ignore stop error
+        }
+      }
+    } else if (wasActive && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
+    setIsRecording(false);
+  };
+
+  const closeAssistant = () => {
+    isOpenRef.current = false;
+    setIsOpen(false);
+    void stopSpeaking();
+    void stopRecording(true);
+  };
+
+  const openAssistant = () => {
+    isOpenRef.current = true;
+    setIsOpen(true);
+  };
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isOpen]);
 
   useEffect(() => {
-    if (!isOpen) void stopSpeaking();
+    isOpenRef.current = isOpen;
+    if (!isOpen) {
+      void stopSpeaking();
+      void stopRecording(true);
+    }
   }, [isOpen]);
 
   useEffect(() => {
     return () => {
       if (voiceStatusTimerRef.current) window.clearTimeout(voiceStatusTimerRef.current);
       void stopSpeaking();
+      void stopRecording(true);
     };
   }, []);
 
   const speakText = async (text: string) => {
-    if (isMuted) return;
+    if (isMuted || !isOpenRef.current) return;
 
     // التطبيق الأصلي (أندرويد): محرك تحويل النص إلى كلام الأصلي عبر إضافة Capacitor
     if (Capacitor.isNativePlatform()) {
@@ -106,6 +154,8 @@ export function Assistant() {
           return;
         }
         await TextToSpeech.stop();
+        // أُغلقت اللوحة أثناء الانتظار: لا يبدأ النطق بعد الإغلاق.
+        if (!isOpenRef.current) return;
         await TextToSpeech.speak({ text, lang: AR_LOCALE, rate: 1.0, pitch: 1.0, volume: 1.0 });
       } catch (e) {
         console.error("Native TTS error:", e);
@@ -154,7 +204,7 @@ export function Assistant() {
         offers: res.offers,
       };
       setMessages((prev) => [...prev, assistantMsg]);
-      void speakText(res.reply);
+      if (isOpenRef.current) void speakText(res.reply);
     } catch (err) {
       console.error("Assistant error:", err);
       const errMsg: Message = {
@@ -183,7 +233,11 @@ export function Assistant() {
         showVoiceStatus("لم تسمح بالميكروفون — فعّل إذن الميكروفون من إعدادات التطبيق ثم حاول مجدداً.");
         return;
       }
+      // أُغلقت اللوحة أثناء فحص التوفر/الإذن: لا يبدأ التسجيل أصلاً.
+      if (!isOpenRef.current) return;
       nativeStopRequestedRef.current = false;
+      recordingCancelledRef.current = false;
+      recordingActiveRef.current = true;
       setIsRecording(true);
       const { matches } = await SpeechRecognition.start({
         language: AR_LOCALE,
@@ -192,15 +246,22 @@ export function Assistant() {
         partialResults: false,
         popup: true,
       });
+      recordingActiveRef.current = false;
       setIsRecording(false);
+      // أُغلقت اللوحة أثناء التسجيل: النص المتعرَّف لا يُرسل تلقائياً.
+      if (recordingCancelledRef.current || nativeStopRequestedRef.current || !isOpenRef.current) {
+        nativeStopRequestedRef.current = false;
+        return;
+      }
       const transcript = matches && matches[0] ? matches[0].trim() : "";
       if (transcript) {
         setInput(transcript);
         void handleSend(transcript);
       }
     } catch (e) {
+      recordingActiveRef.current = false;
       setIsRecording(false);
-      if (nativeStopRequestedRef.current) {
+      if (nativeStopRequestedRef.current || recordingCancelledRef.current || !isOpenRef.current) {
         nativeStopRequestedRef.current = false;
         return;
       }
@@ -238,6 +299,8 @@ export function Assistant() {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recognition.onresult = (event: any) => {
+        // stop عند الإغلاق قد يسلّم نتيجة أخيرة: لا إرسال واللوحة مغلقة.
+        if (recordingCancelledRef.current || !isOpenRef.current) return;
         const transcript = event.results[0][0].transcript;
         if (transcript) {
           setInput(transcript);
@@ -247,47 +310,35 @@ export function Assistant() {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       recognition.onerror = (event: any) => {
-        console.error("Speech recognition error:", event.error);
+        recordingActiveRef.current = false;
         setIsRecording(false);
+        if (recordingCancelledRef.current || !isOpenRef.current) return;
+        console.error("Speech recognition error:", event.error);
         showVoiceStatus("تعذّر التعرف على الصوت، حاول مجدداً.");
       };
 
       recognition.onend = () => {
+        recordingActiveRef.current = false;
         setIsRecording(false);
       };
 
       recognitionRef.current = recognition;
+      recordingCancelledRef.current = false;
+      recordingActiveRef.current = true;
       recognition.start();
     } catch (e) {
       console.error("Failed to start speech recognition:", e);
+      recordingActiveRef.current = false;
       setIsRecording(false);
       showVoiceStatus("تعذّر بدء التعرف الصوتي.");
     }
-  };
-
-  const stopRecording = async () => {
-    if (Capacitor.isNativePlatform()) {
-      nativeStopRequestedRef.current = true;
-      try {
-        await SpeechRecognition.stop();
-      } catch {
-        // Ignore stop error
-      }
-    } else if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // Ignore stop error
-      }
-    }
-    setIsRecording(false);
   };
 
   return (
     <div className="fixed bottom-24 left-4 z-50 rtl" dir="rtl">
       {!isOpen && (
         <button
-          onClick={() => setIsOpen(true)}
+          onClick={openAssistant}
           className="flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-primary-foreground shadow-lg transition-transform hover:scale-105"
           aria-label="المساعد الصوتي والنصي"
         >
@@ -316,10 +367,7 @@ export function Assistant() {
                 {isMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
               </button>
               <button
-                onClick={() => {
-                  void stopSpeaking();
-                  setIsOpen(false);
-                }}
+                onClick={closeAssistant}
                 className="p-1.5 rounded-lg hover:bg-primary-foreground/10 text-primary-foreground transition-colors"
                 title="إغلاق"
               >
@@ -467,7 +515,7 @@ export function Assistant() {
           <div className="p-3 border-t bg-background flex items-center gap-2">
             {isRecording ? (
               <button
-                onClick={stopRecording}
+                onClick={() => void stopRecording()}
                 className="flex items-center justify-center h-10 w-10 rounded-full bg-destructive text-destructive-foreground animate-bounce"
                 title="إيقاف التسجيل الصوتي"
               >
