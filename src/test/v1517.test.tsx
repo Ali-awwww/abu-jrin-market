@@ -65,6 +65,31 @@ describe("v1.5.17 — location only on explicit press (Konan 2026-12-15)", () =>
     expect(getCurrentPosition).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/لم يُسمح بالموقع/)).toBeInTheDocument();
   });
+
+  it("success then failed re-request keeps last position with an honest message (Konan 2026-12-16)", () => {
+    let fail = false;
+    const getCurrentPosition = vi.fn(
+      (ok: (p: unknown) => void, err: (e: unknown) => void) => {
+        if (fail) err({ code: 3 });
+        else ok({ coords: { latitude: 36.1, longitude: 37.2 } });
+      },
+    );
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: { getCurrentPosition },
+    });
+    const { result } = renderHook(() => useBuyerLocation());
+    act(() => result.current.requestLocation());
+    expect(result.current.pos).toEqual([36.1, 37.2]);
+    expect(result.current.located).toBe(true);
+    fail = true;
+    act(() => result.current.requestLocation());
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2);
+    expect(result.current.pos).toEqual([36.1, 37.2]);
+    expect(result.current.located).toBe(true);
+    expect(result.current.locationError).toContain("آخر موقع محدَّد");
+    expect(result.current.locationError).not.toContain("مركز القرية");
+  });
 });
 
 describe("v1.5.17 — parseLatest non-numeric tag (Konan 2026-12-16)", () => {

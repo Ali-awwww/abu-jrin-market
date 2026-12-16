@@ -12,6 +12,22 @@ import {
   type BookingStatus, type LocalBooking, type ServerBookingRow,
 } from "@/lib/local";
 
+/** وقت إعادة الجدولة الافتراضي حين لا يكون وقت الحجز الحالي ضمن الخيارات. */
+export const DEFAULT_RESCHEDULE_TIME = "اليوم بعد ساعتين";
+
+/**
+ * قيمة قائمة إعادة الجدولة عند فتح نموذج حجز: وقته الحالي إن كان ضمن
+ * الخيارات المتاحة، وإلا الافتراضي — فلا ينتقل اختيار حجز إلى آخر
+ * عبر الحالة المشتركة.
+ */
+export function initialRescheduleTime(
+  currentPickupTime: string,
+  options: readonly string[] = availablePickupOptions(),
+): string {
+  if (options.includes(currentPickupTime)) return currentPickupTime;
+  return options.includes(DEFAULT_RESCHEDULE_TIME) ? DEFAULT_RESCHEDULE_TIME : (options[0] ?? DEFAULT_RESCHEDULE_TIME);
+}
+
 export const Route = createFileRoute("/bookings")({
   head: () => ({
     meta: [
@@ -38,7 +54,7 @@ function BookingsPage() {
   const qc = useQueryClient();
   const [list, setList] = useState(() => loadBookings());
   const [rescheduling, setRescheduling] = useState<string | null>(null);
-  const [newTime, setNewTime] = useState("اليوم بعد ساعتين");
+  const [newTime, setNewTime] = useState(DEFAULT_RESCHEDULE_TIME);
   const offers = useQuery({ queryKey: ["offers", "all"], queryFn: () => fetchOffers({}) });
   const shops = useQuery({ queryKey: ["shops"], queryFn: fetchShops });
   // B1: حالة الخادم هي مصدر حالة المالك — تُدمج في القائمة المحلية لكل
@@ -287,7 +303,19 @@ function BookingsPage() {
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" disabled={gone || shopClosed} onClick={() => rebook(b)}>↻ أعد الحجز</Button>
                 {(b.status === "pending" || b.status === "confirmed") && (
-                  <Button size="sm" variant="outline" onClick={() => setRescheduling(rescheduling === b.id ? null : b.id)}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (rescheduling === b.id) {
+                        setRescheduling(null);
+                      } else {
+                        // تهيئة من وقت هذا الحجز نفسه عند كل فتح.
+                        setNewTime(initialRescheduleTime(b.pickupTime));
+                        setRescheduling(b.id);
+                      }
+                    }}
+                  >
                     إعادة جدولة
                   </Button>
                 )}

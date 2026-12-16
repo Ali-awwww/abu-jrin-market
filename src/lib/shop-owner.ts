@@ -15,7 +15,10 @@ export function useMyShop() {
     queryKey: ["my-shop", user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const { data } = await supabase.from("shops").select("*").eq("owner_id", user!.id).maybeSingle();
+      const { data, error } = await supabase.from("shops").select("*").eq("owner_id", user!.id).maybeSingle();
+      // فشل الاستعلام ليس «لا دكان»: يُرمى ليظهر خطأ + إعادة محاولة،
+      // لا نموذج تسجيل دكان جديد لصاحب دكان قائم.
+      if (error) throw error;
       return (data as Shop | null) ?? null;
     },
   });

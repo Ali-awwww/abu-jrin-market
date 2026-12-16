@@ -85,9 +85,29 @@ function SearchPage() {
           )}
           <div className="flex items-center justify-between">
             <p className="text-lg font-bold">
-              {offers.isLoading ? "جارِ البحث..." : `${list.length} نتيجة ${q ? `لـ «${q}»` : `في ${cat}`}`}
+              {offers.isLoading
+                ? "جارِ البحث..."
+                : offers.isError && !offers.data
+                  ? "تعذّر البحث"
+                  : `${list.length} نتيجة ${q ? `لـ «${q}»` : `في ${cat}`}`}
             </p>
           </div>
+          {offers.isError && (
+            <section className="space-y-3 rounded-2xl border border-border bg-card p-4 text-center shadow-soft">
+              <p className="text-xl font-bold text-destructive">
+                {offers.data
+                  ? "تعذّر تحديث نتائج البحث — النتائج المعروضة قد تكون قديمة"
+                  : "تعذّر البحث — تحقق من الاتصال وحاول مجدداً"}
+              </p>
+              <button
+                onClick={() => void offers.refetch()}
+                disabled={offers.isFetching}
+                className="h-12 rounded-xl bg-primary px-6 text-lg font-bold text-primary-foreground disabled:opacity-60"
+              >
+                {offers.isFetching ? "جارِ إعادة المحاولة..." : "إعادة المحاولة"}
+              </button>
+            </section>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => setSort("price")}
@@ -107,7 +127,7 @@ function SearchPage() {
             {list.map((o) => (
               <OfferCard key={o.id} offer={o} cheapest={o.id === cheap} nearest={o.id === near} distance={shopDistance(o.shop, pos)} />
             ))}
-            {!offers.isLoading && list.length === 0 && (
+            {offers.isSuccess && list.length === 0 && (
               <p className="py-10 text-center text-xl text-muted-foreground">لا يوجد هذا المنتج في دكاكين القرية حالياً</p>
             )}
           </div>

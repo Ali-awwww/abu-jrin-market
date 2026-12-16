@@ -8,7 +8,7 @@ import { useMyShop } from "@/lib/shop-owner";
 import { loadDebts, persistDebts } from "@/lib/local";
 import { debtReminderLink, formatSyp, intlPhone, type Shop } from "@/lib/market";
 import { fieldCls } from "@/lib/ui";
-import { RegisterShop } from "@/routes/my-shop";
+import { RegisterShop, ShopLoadError } from "@/routes/my-shop";
 import {
   INVALID_BACKUP_MESSAGE,
   OLD_LT_50_MESSAGE,
@@ -124,6 +124,7 @@ export function DebtsPage() {
         <Button asChild size="xl" className="w-full"><Link to="/account">الدخول / التسجيل</Link></Button>
       </main>
     );
+  if (shop.isError && !shop.data) return <ShopLoadError onRetry={() => void shop.refetch()} />;
   if (!shop.data) return <RegisterShop userId={user.id} />;
   if (shop.data.status === "pending")
     return (

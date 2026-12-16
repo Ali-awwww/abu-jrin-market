@@ -42,6 +42,7 @@ function MyShop() {
         <Button asChild size="xl" className="w-full"><Link to="/account">الدخول / التسجيل</Link></Button>
       </main>
     );
+  if (shop.isError && !shop.data) return <ShopLoadError onRetry={() => void shop.refetch()} />;
   if (!shop.data) return <RegisterShop userId={user.id} />;
   if (shop.data.status === "pending")
     return (
@@ -61,6 +62,18 @@ function MyShop() {
       </main>
       );
   return <Dashboard shop={shop.data} userId={user.id} />;
+}
+
+/** فشل تحميل الدكان — يُعاد استخدامه في مسار /debts لحارس الملكية نفسه. */
+export function ShopLoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <main className="space-y-4 px-4 pt-10 text-center">
+      <p className="text-5xl">⚠️</p>
+      <h1 className="text-2xl font-extrabold">تعذّر تحميل بيانات دكانك</h1>
+      <p className="text-lg text-muted-foreground">حدث خطأ أثناء جلب بيانات الدكان. أعد المحاولة بعد قليل.</p>
+      <Button size="xl" className="w-full" onClick={onRetry}>إعادة المحاولة</Button>
+    </main>
+  );
 }
 
 /** تسجيل دكان جديد — يُعاد استخدامه في مسار /debts لحارس الملكية نفسه. */
