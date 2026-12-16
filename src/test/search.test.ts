@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchOffers } from "@/lib/market";
+import { fetchOffers, fetchOffersPage } from "@/lib/market";
 
 // سلسلة استعلام Supabase قابلة للانتظار (thenable) تسجّل كل مرشّح يُستدعى عليها.
 const chain = vi.hoisted(() => {
@@ -8,16 +8,21 @@ const chain = vi.hoisted(() => {
   c["eq"] = vi.fn(() => c);
   c["or"] = vi.fn(() => c);
   c["ilike"] = vi.fn(() => c);
+  c["order"] = vi.fn(() => c);
+  c["range"] = vi.fn(() => c);
   c["then"] = (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
-    Promise.resolve({ data: [], error: null }).then(resolve, reject);
+    Promise.resolve({ data: chainData.rows, error: null }).then(resolve, reject);
   return c as {
     select: ReturnType<typeof vi.fn>;
     eq: ReturnType<typeof vi.fn>;
     or: ReturnType<typeof vi.fn>;
     ilike: ReturnType<typeof vi.fn>;
+    order: ReturnType<typeof vi.fn>;
+    range: ReturnType<typeof vi.fn>;
   };
 });
 const fromFn = vi.hoisted(() => vi.fn());
+const chainData = vi.hoisted(() => ({ rows: [] as unknown[] }));
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -28,6 +33,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  chainData.rows = [];
   fromFn.mockReturnValue(chain);
 });
 
@@ -93,6 +99,22 @@ describe("fetchOffers search", () => {
     expect(chain.ilike).not.toHaveBeenCalled();
     await fetchOffers({ q: "   " });
     expect(chain.or).not.toHaveBeenCalled();
+  });
+
+  it("a page is cheapest-first with a stable id tiebreak and an inclusive range", async () => {
+    // صفحة المساعد (v1.5.22): ترتيب ثابت عبر الصفحات حتى لا يتكرر
+    // عرض ولا يضيع عند تساوي الأسعار، وrawCount قبل استبعاد المنتهية
+    // حتى لا تُقرأ صفحة كلها منتهية كنهاية للسوق.
+    chainData.rows = [
+      { id: "p-exp", name: "بطاطا", photo_url: null, expiry_date: "2020-01-01" },
+      { id: "p-ok", name: "بطاطا", photo_url: null, expiry_date: null },
+    ];
+    const page = await fetchOffersPage({ limit: 30, offset: 30 });
+    expect(chain.order).toHaveBeenCalledWith("price_syp", { ascending: true });
+    expect(chain.order).toHaveBeenCalledWith("id", { ascending: true });
+    expect(chain.range).toHaveBeenCalledWith(30, 59);
+    expect(page.rawCount).toBe(2);
+    expect(page.offers.map((o) => o.id)).toEqual(["p-ok"]);
   });
 
   it("category filter still applies alongside the search", async () => {

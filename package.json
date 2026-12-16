@@ -1,7 +1,7 @@
 {
   "name": "tanstack_start_ts",
-  "version": "1.5.21",
-  "versionCode": 26,
+  "version": "1.5.22",
+  "versionCode": 27,
   "packageManager": "bun@1.4.4",
   "private": true,
   "sideEffects": false,

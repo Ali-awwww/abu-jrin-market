@@ -979,29 +979,51 @@ export async function decidePendingShop(
   return { ok: true };
 }
 
-export async function fetchOffers(filter: {
+export async function fetchOffersPage(filter: {
   q?: string | undefined;
   category?: string | undefined;
-  // سقف صريح لعدد العروض الراجعة (مساعد السوق): معه تُرتَّب الأرخص
-  // أولاً حتى يكون ما يبقى تحت السقف هو الأنفع، لا ترتيباً عشوائياً.
+  // صفحة صريحة الحجم (مساعد السوق): معها تُرتَّب الأرخص أولاً،
+  // وoffset يبدأ الصفحة التالية من حيث انتهت السابقة.
   limit?: number | undefined;
-}) {
+  offset?: number | undefined;
+}): Promise<{ offers: Awaited<ReturnType<typeof withPhotoUrls<Offer>>>; rawCount: number }> {
   let query = supabase.from("products").select("*, shop:shops!inner(*)").eq("visible", true);
   // البحث يطابق اسم المنتج أو وصفه أو اسم الدكان،
   // ومحارف LIKE الخاصة في العبارة مهرّبة فلا تعمل كبدائل.
   // استعلام فارغ = قائمة عادية بلا فلتر نصي (searchOrFilter("") فارغة).
   if (filter.q?.trim()) query = query.or(searchOrFilter(filter.q));
   if (filter.category) query = query.eq("category", filter.category);
-  if (filter.limit) query = query.order("price_syp", { ascending: true }).limit(filter.limit);
+  if (filter.limit) {
+    const offset = filter.offset ?? 0;
+    // ترتيب ثابت عبر الصفحات: السعر ثم المعرّف، فلا يتكرر عرض ولا
+    // يضيع بين صفحتين عند تساوي الأسعار. range شامل الطرفين.
+    query = query
+      .order("price_syp", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + filter.limit - 1);
+  }
   const { data, error } = await query;
   if (error) throw error;
+  // rawCount قبل استبعاد المنتهية: صفحة كاملة كلها منتهية ترجع
+  // offers فارغة لكنها ليست نهاية السوق — من يتصفح الصفحات
+  // (المساعد) يحتاج العدد الخام ليعرف أن هناك صفحة تالية.
+  const rawCount = (data as unknown[]).length;
   const offers = (await withPhotoUrls(data as unknown as Offer[]))
     // منتج منتهٍ لا يُعرض للبيع أبداً (109) — المالك ما زال يراه في «دكاني».
     .filter((o) => !isProductExpired(o));
   // الكاش نسخة السوق الكاملة لوقت انقطاع الاتصال: جلب مرشّح أو محدود
   // (بحث، مساعد) لا يطمسها بمجموعة جزئية تبدو كأنها السوق كله.
   if (!filter.q?.trim() && !filter.category && !filter.limit) saveOffersCache(offers);
-  return offers;
+  return { offers, rawCount };
+}
+
+export async function fetchOffers(filter: {
+  q?: string | undefined;
+  category?: string | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
+}) {
+  return (await fetchOffersPage(filter)).offers;
 }
 export async function fetchShops() {
   const { data, error } = await supabase.from("shops").select("*").eq("status", "approved").order("name");

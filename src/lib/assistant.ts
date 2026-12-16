@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { fetchOffers, type Offer } from "./market";
+import { fetchOffersPage, type Offer } from "./market";
 
 export function parseAssistantQuery(text: string): { product?: string | undefined; shop?: string | undefined } {
   if (!text) return {};
@@ -48,8 +48,14 @@ export function parseAssistantQuery(text: string): { product?: string | undefine
  * سقف عروض سياق المساعد (عيب كونان 2026-12-17): كان كل سؤال يرسل
  * السوق كله بلا سقف — مع هاتف كل دكان — إلى chat-assistant، فكلما
  * كبر السوق طال الرد وغلت كلفته وقد يُقتطع السياق بصمت عند حد
- * الخادم. الآن: يُحلَّل السؤال أولاً، تُجلب العروض المطابقة فقط
- * وبسقف واضح (الأرخص أولاً)، ويُبنى السياق منها وحدها.
+ * الخادم. الآن: يُحلَّل السؤال أولاً، ويُبنى السياق من العروض
+ * المطابقة وحدها وبسقف واضح (الأرخص أولاً).
+ * السقف للسياق لا للجلب (متابعة العيب نفسه): تطبيقه في الجلب قبل
+ * فلترة الدكان وكل كلمات المنتج واستبعاد المنتهية كان يُخرج العرض
+ * المطلوب إن سبقه 31 أرخص لا يطابقون الباقي، فيكذب «لا مطابقة».
+ * لذلك تُتصفح العروض صفحاتٍ من الأرخص، تُفلتر كل صفحة فلترة
+ * كاملة، ولا يتوقف التصفح إلا عند اكتمال السقف بالمطابقة أو
+ * نفاد السوق — فلا «لا مطابقة» إلا بعد فحص كل شيء.
  */
 export const ASSISTANT_CONTEXT_LIMIT = 30;
 
@@ -91,13 +97,31 @@ export async function askAssistant(
   const shopTokens = meaningfulTokens(parsed.shop, phoneWanted);
   const tokens = productTokens.length ? productTokens : shopTokens;
   const specific = tokens.length > 0;
-  // أطول كلمة هي الأخصّ لبحث الخادم (ilike على الاسم/الوصف/الدكان)؛
-  // سؤال عام بلا كلمات محددة يجلب الأرخص تحت السقف نفسه.
-  const q = specific ? [...tokens].sort((a, b) => b.length - a.length)[0] : undefined;
 
-  let fetched: Offer[] = [];
+  // الفلترة الكاملة قبل السقف: كل كلمات المنتج يجب أن تظهر في
+  // العرض، وكلمات الدكان في اسم الدكان أو صاحبه، والمنتهية
+  // مستبعدة أصلاً في fetchOffersPage. لا تضييق بحثي على الخادم
+  // بكلمة واحدة: بحث الخادم لا يغطي الفئة ولا اسم صاحب الدكان،
+  // فأي تضييق به قد يُخرج مطابقة حقيقية قبل أن تُفحص.
+  const matches = (o: Offer): boolean => {
+    if (!specific) return true;
+    const haystack =
+      `${o.name} ${o.description ?? ""} ${o.category} ${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
+    const shopText = `${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
+    if (shopTokens.length && !shopTokens.every((t) => shopText.includes(t))) return false;
+    return tokens.every((t) => haystack.includes(t));
+  };
+
+  const matched: Offer[] = [];
   try {
-    fetched = await fetchOffers({ q, limit: ASSISTANT_CONTEXT_LIMIT });
+    // صفحات من الأرخص أولاً بحجم السقف نفسه: الحالة المعتادة صفحة
+    // واحدة، ولا تُجلب التالية إلا إن لم يكتمل السقف بالمطابقة
+    // وبقي في السوق ما لم يُفحص (rawCount قبل استبعاد المنتهية).
+    for (let offset = 0; matched.length < ASSISTANT_CONTEXT_LIMIT; offset += ASSISTANT_CONTEXT_LIMIT) {
+      const page = await fetchOffersPage({ limit: ASSISTANT_CONTEXT_LIMIT, offset });
+      matched.push(...page.offers.filter(matches));
+      if (page.rawCount < ASSISTANT_CONTEXT_LIMIT) break;
+    }
   } catch (err) {
     // فشل الجلب ليس قاعدة فارغة (كونان 2026-12-16): لا نرسل للمساعد
     // سياقاً كاذباً «لا منتجات» بل نرد بصدق أن الجلب تعذّر الآن.
@@ -107,21 +131,8 @@ export async function askAssistant(
       offers: [],
     };
   }
-
-  // حارس ثانٍ قبل الإرسال: حتى لو رجع الجلب بعرض غير مطابق، لا يصل
-  // إلى النموذج. كل كلمات المنتج يجب أن تظهر في العرض، وكلمات
-  // الدكان في اسم الدكان أو صاحبه.
-  const matched = fetched
-    .filter((o) => {
-      if (!specific) return true;
-      const haystack =
-        `${o.name} ${o.description ?? ""} ${o.category} ${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
-      const shopText = `${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
-      if (shopTokens.length && !shopTokens.every((t) => shopText.includes(t))) return false;
-      return tokens.every((t) => haystack.includes(t));
-    })
-    .sort((a, b) => a.price_syp - b.price_syp)
-    .slice(0, ASSISTANT_CONTEXT_LIMIT);
+  matched.sort((a, b) => a.price_syp - b.price_syp);
+  matched.splice(ASSISTANT_CONTEXT_LIMIT);
 
   let context: string;
   if (matched.length > 0) {

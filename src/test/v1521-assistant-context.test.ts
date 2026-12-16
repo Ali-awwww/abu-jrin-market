@@ -4,9 +4,9 @@ import type { Offer } from "@/lib/market";
 // عيب كونان 2026-12-17: كل سؤال للمساعد كان يرسل السوق كله (مع هاتف
 // كل دكان) إلى chat-assistant بلا فلترة ولا سقف. هذه الاختبارات تفحص
 // ما يُرسل فعلاً في جسم invoke، لا البطاقات فقط.
-const mockFetchOffers = vi.hoisted(() => vi.fn());
+const mockFetchOffersPage = vi.hoisted(() => vi.fn());
 const mockInvoke = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/market", () => ({ fetchOffers: mockFetchOffers }));
+vi.mock("@/lib/market", () => ({ fetchOffersPage: mockFetchOffersPage }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: mockInvoke } },
 }));
@@ -42,11 +42,27 @@ const offer = (overrides: Partial<Offer> = {}): Offer =>
     ...overrides,
   }) as Offer;
 
+
+// محاكاة صفحات الخادم: الأرخص أولاً، والصفحة تُقصّ عند limit من offset.
+let dataset: Offer[] = [];
+const setDataset = (rows: Offer[]) => {
+  dataset = rows;
+  mockFetchOffersPage.mockImplementation(
+    async (filter: { limit: number; offset: number }) => {
+      const page = [...dataset]
+        .sort((a, b) => a.price_syp - b.price_syp)
+        .slice(filter.offset, filter.offset + filter.limit);
+      return { offers: page, rawCount: page.length };
+    },
+  );
+};
+
 const sentContext = () =>
   (mockInvoke.mock.calls.at(-1)?.[1]?.body as { context: string }).context;
 
 beforeEach(() => {
-  mockFetchOffers.mockReset();
+  mockFetchOffersPage.mockReset();
+  setDataset([]);
   mockInvoke.mockReset();
   mockInvoke.mockResolvedValue({ data: { reply: "تمام" }, error: null });
 });
@@ -54,7 +70,7 @@ beforeEach(() => {
 describe("v1.5.21 — assistant context is filtered, capped, phone-free", () => {
   it("a single-product question sends only matching offers, without any phone", async () => {
     // حتى لو رجع الجلب بعرض غير مطابق، لا يصل إلى النموذج.
-    mockFetchOffers.mockResolvedValue([
+    setDataset([
       offer(),
       offer({
         id: "p-2",
@@ -70,11 +86,12 @@ describe("v1.5.21 — assistant context is filtered, capped, phone-free", () => 
       }),
     ]);
     const res = await askAssistant("فيه بطاطا؟", []);
-    // الجلب نفسه مرشّح بالمنتج ومحدود بسقف، لا fetchOffers({}).
-    expect(mockFetchOffers).toHaveBeenCalledTimes(1);
-    const arg = mockFetchOffers.mock.calls[0]?.[0] as { q?: string; limit?: number };
-    expect(arg.q).toContain("بطاطا");
+    // الجلب صفحات بحجم السقف من الأرخص، لا السوق كله دفعة واحدة؛
+    // والفلترة الكاملة قبل قصّ السياق (انظر v1522).
+    expect(mockFetchOffersPage).toHaveBeenCalledTimes(1);
+    const arg = mockFetchOffersPage.mock.calls[0]?.[0] as { limit?: number; offset?: number };
     expect(arg.limit).toBe(ASSISTANT_CONTEXT_LIMIT);
+    expect(arg.offset).toBe(0);
     const context = sentContext();
     expect(context).toContain("بطاطا");
     expect(context).not.toContain("حذاء");
@@ -86,7 +103,7 @@ describe("v1.5.21 — assistant context is filtered, capped, phone-free", () => 
   });
 
   it("context is capped even when many offers match", async () => {
-    mockFetchOffers.mockResolvedValue(
+    setDataset(
       Array.from({ length: 100 }, (_, i) =>
         offer({ id: `p-${i}`, name: `بطاطا صنف ${i}`, price_syp: 1000 + i }),
       ),
@@ -98,13 +115,13 @@ describe("v1.5.21 — assistant context is filtered, capped, phone-free", () => 
   });
 
   it("phone is included only when the question asks for it, and only for matched shops", async () => {
-    mockFetchOffers.mockResolvedValue([offer()]);
+    setDataset([offer()]);
     await askAssistant("شو رقم هاتف دكان أبو أحمد؟", []);
     expect(sentContext()).toContain("0944000001");
   });
 
   it("a shop question sends only that shop's offers", async () => {
-    mockFetchOffers.mockResolvedValue([
+    setDataset([
       offer(),
       offer({
         id: "p-3",
@@ -120,7 +137,7 @@ describe("v1.5.21 — assistant context is filtered, capped, phone-free", () => 
   });
 
   it("no match is reported honestly, not as an empty database", async () => {
-    mockFetchOffers.mockResolvedValue([]);
+    setDataset([]);
     await askAssistant("فيه كيوي؟", []);
     const context = sentContext();
     expect(context).toContain("لا توجد عروض مطابقة");
@@ -128,15 +145,15 @@ describe("v1.5.21 — assistant context is filtered, capped, phone-free", () => 
   });
 
   it("a general question still gets a capped market context", async () => {
-    mockFetchOffers.mockResolvedValue([offer()]);
+    setDataset([offer()]);
     await askAssistant("شو أرخص شي بالسوق؟", []);
-    const arg = mockFetchOffers.mock.calls[0]?.[0] as { q?: string; limit?: number };
+    const arg = mockFetchOffersPage.mock.calls[0]?.[0] as { limit?: number; offset?: number };
     expect(arg.limit).toBe(ASSISTANT_CONTEXT_LIMIT);
     expect(sentContext()).toContain("بطاطا");
   });
 
   it("a greeting alone shows no offer cards", async () => {
-    mockFetchOffers.mockResolvedValue([offer()]);
+    setDataset([offer()]);
     const res = await askAssistant("مرحبا", []);
     expect(res.offers).toEqual([]);
     expect(sentContext()).not.toContain("0944000001");
