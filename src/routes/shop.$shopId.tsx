@@ -28,7 +28,7 @@ export const Route = createFileRoute("/shop/$shopId")({
   component: ShopPage,
 });
 
-function ShopPage() {
+export function ShopPage() {
   const { shopId } = Route.useParams();
   const shop = useQuery({ queryKey: ["shop", shopId], queryFn: () => fetchShop(shopId) });
   const products = useQuery({ queryKey: ["shop-products", shopId], queryFn: () => fetchShopProducts(shopId) });
@@ -41,6 +41,17 @@ function ShopPage() {
   const [reported, setReported] = useState(false);
   const s = shop.data;
   if (shop.isLoading) return <p className="p-6 text-center text-xl text-muted-foreground">جارِ التحميل...</p>;
+  // fetchShop ترمي عند فشل الشبكة/الخادم ولا ترجع null إلا لدكان غير
+  // موجود فعلاً: فشل الجلب ليس غياباً، ورسالته صادقة لا تلوم اتصال
+  // المستخدم وحده. إن بقيت بيانات سابقة (s) تُعرض كما هي رغم فشل تحديثها.
+  if (shop.isError && !s) {
+    return (
+      <div className="space-y-4 p-6 text-center">
+        <p className="text-xl text-destructive">تعذّر تحميل الدكان — قد يكون انقطاعاً مؤقتاً في الاتصال أو عطلاً في الخادم، وليس غياباً للدكان.</p>
+        <Button size="xl" disabled={shop.isFetching} onClick={() => void shop.refetch()}>حاول مجدداً</Button>
+      </div>
+    );
+  }
   if (!s) return <p className="p-6 text-center text-xl text-muted-foreground">الدكان غير موجود</p>;
   const tempClosed = isShopTemporarilyClosed(s);
 
@@ -126,6 +137,17 @@ function ShopPage() {
       </section>
       <MapBox shops={[s]} height={200} />
       <h2 className="text-xl font-bold">المنتجات</h2>
+      {/* فشل جلب المنتجات وحده لا يُعرض قائمة فارغة صامتة كأن الدكان بلا
+          منتجات: رسالة تحميل أثناء الجلب، ورسالة خطأ صريحة مع إعادة
+          محاولة عند الفشل. «لا توجد منتجات بعد» لقائمة فارغة فعلاً فقط.
+          إن بقيت منتجات سابقة تُعرض كما هي رغم فشل تحديثها. */}
+      {products.isLoading && <p className="text-center text-muted-foreground">جارِ تحميل المنتجات...</p>}
+      {products.isError && !products.data && (
+        <div className="space-y-2 text-center">
+          <p className="text-destructive">تعذّر تحميل منتجات الدكان — قد يكون انقطاعاً مؤقتاً في الاتصال أو عطلاً في الخادم، وليس غياباً للمنتجات.</p>
+          <Button size="xl" disabled={products.isFetching} onClick={() => void products.refetch()}>حاول مجدداً</Button>
+        </div>
+      )}
       <ul className="space-y-2">
         {(products.data ?? []).map((p) => (
           <li key={p.id}>
