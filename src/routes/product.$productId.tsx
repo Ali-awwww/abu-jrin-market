@@ -240,7 +240,7 @@ export function ProductPage() {
             <span className="whitespace-nowrap">· {formatUsd(o.price_usd)} / {o.unit}</span>
           </>
         ) : (
-          <span className="whitespace-nowrap">{formatSyp(o.price_syp)} / {o.unit} / {o.unit}</span>
+          <span className="whitespace-nowrap">{formatSyp(o.price_syp)} / {o.unit}</span>
         )}
       </p>
       {isOwner && (

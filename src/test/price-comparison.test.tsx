@@ -62,7 +62,7 @@ function renderComparison(name: string, currentId: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <PriceComparison name={name} currentId={currentId} />
+      <PriceComparison name={name} unit="كغ" currentId={currentId} />
     </QueryClientProvider>,
   );
 }
