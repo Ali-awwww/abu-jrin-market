@@ -979,19 +979,28 @@ export async function decidePendingShop(
   return { ok: true };
 }
 
-export async function fetchOffers(filter: { q?: string | undefined; category?: string | undefined }) {
+export async function fetchOffers(filter: {
+  q?: string | undefined;
+  category?: string | undefined;
+  // سقف صريح لعدد العروض الراجعة (مساعد السوق): معه تُرتَّب الأرخص
+  // أولاً حتى يكون ما يبقى تحت السقف هو الأنفع، لا ترتيباً عشوائياً.
+  limit?: number | undefined;
+}) {
   let query = supabase.from("products").select("*, shop:shops!inner(*)").eq("visible", true);
   // البحث يطابق اسم المنتج أو وصفه أو اسم الدكان،
   // ومحارف LIKE الخاصة في العبارة مهرّبة فلا تعمل كبدائل.
   // استعلام فارغ = قائمة عادية بلا فلتر نصي (searchOrFilter("") فارغة).
   if (filter.q?.trim()) query = query.or(searchOrFilter(filter.q));
   if (filter.category) query = query.eq("category", filter.category);
+  if (filter.limit) query = query.order("price_syp", { ascending: true }).limit(filter.limit);
   const { data, error } = await query;
   if (error) throw error;
   const offers = (await withPhotoUrls(data as unknown as Offer[]))
     // منتج منتهٍ لا يُعرض للبيع أبداً (109) — المالك ما زال يراه في «دكاني».
     .filter((o) => !isProductExpired(o));
-  saveOffersCache(offers);
+  // الكاش نسخة السوق الكاملة لوقت انقطاع الاتصال: جلب مرشّح أو محدود
+  // (بحث، مساعد) لا يطمسها بمجموعة جزئية تبدو كأنها السوق كله.
+  if (!filter.q?.trim() && !filter.category && !filter.limit) saveOffersCache(offers);
   return offers;
 }
 export async function fetchShops() {

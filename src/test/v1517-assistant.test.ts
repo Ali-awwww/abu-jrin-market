@@ -23,7 +23,10 @@ describe("v1.5.17 — assistant distinguishes fetch failure from empty database"
   it("genuinely empty offers still reach the assistant as empty", async () => {
     mockFetchOffers.mockResolvedValue([]);
     mockInvoke.mockResolvedValue({ data: { reply: "لا منتجات حالياً" }, error: null });
-    const res = await askAssistant("فيه بطاطا؟", []);
+    // منذ v1.5.21 الجلب مرشّح بالسؤال: «قاعدة فارغة» تُقال فقط حين
+    // يكون السؤال عاماً عن السوق ويرجع فارغاً؛ سؤال منتج محدد بلا
+    // مطابقة سياقه «لا عروض مطابقة» (مغطى في v1521).
+    const res = await askAssistant("شو عندكم بالسوق؟", []);
     expect(res.reply).toBe("لا منتجات حالياً");
     const body = mockInvoke.mock.calls.at(-1)?.[1]?.body as { context: string };
     expect(body.context).toContain("فارغة");

@@ -44,13 +44,60 @@ export function parseAssistantQuery(text: string): { product?: string | undefine
   };
 }
 
+/**
+ * سقف عروض سياق المساعد (عيب كونان 2026-12-17): كان كل سؤال يرسل
+ * السوق كله بلا سقف — مع هاتف كل دكان — إلى chat-assistant، فكلما
+ * كبر السوق طال الرد وغلت كلفته وقد يُقتطع السياق بصمت عند حد
+ * الخادم. الآن: يُحلَّل السؤال أولاً، تُجلب العروض المطابقة فقط
+ * وبسقف واضح (الأرخص أولاً)، ويُبنى السياق منها وحدها.
+ */
+export const ASSISTANT_CONTEXT_LIMIT = 30;
+
+// كلمات سؤال عام لا تسمّي منتجاً ولا دكاناً: وجودها وحدها يعني
+// سؤالاً عاماً عن السوق («شو أرخص شي؟») لا بحثاً عن منتج بهذا الاسم.
+const GENERAL_WORDS = new Set([
+  "شو", "ما", "كم", "وين", "أين", "سعر", "أسعار", "أرخص", "الأرخص",
+  "أغلى", "الأغلى", "شي", "شيء", "بالسوق", "السوق", "عندكم", "عندك",
+  "منتجات", "المنتجات", "عروض", "العروض", "كل", "مرحبا", "السلام",
+  "عليكم", "أهلا", "اهلا", "صباح", "مساء", "الخير", "شكرا", "شكراً",
+  "دكان", "محل", "سوبرماركت", "بقالية",
+]);
+// كلمات طلب الهاتف: تُحذف من كلمات البحث حين يبقى غيرها (السؤال
+// عن رقم دكان مسمّى)، ولا تُحذف إن كانت هي المنتج المطلوب نفسه.
+const PHONE_WORDS = new Set(["هاتف", "رقم", "اتصل", "اتصال", "واتساب", "تواصل"]);
+const PHONE_INTENT = /هاتف|رقم|اتصل|اتصال|واتساب|تواصل/;
+
+function meaningfulTokens(phrase: string | undefined, phoneWanted: boolean): string[] {
+  if (!phrase) return [];
+  const tokens = phrase
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length >= 2 && !GENERAL_WORDS.has(t));
+  if (phoneWanted && tokens.some((t) => !PHONE_WORDS.has(t))) {
+    return tokens.filter((t) => !PHONE_WORDS.has(t));
+  }
+  return tokens;
+}
+
 export async function askAssistant(
   message: string,
   history: { role: "user" | "assistant"; content: string }[]
 ): Promise<{ reply: string; offers: Offer[] }> {
-  let allOffers: Offer[] = [];
+  // الفلترة قبل بناء السياق لا بعده: parseAssistantQuery كان موجوداً
+  // ولا يُستخدم إلا لفلترة البطاقات بعد الرد.
+  const parsed = parseAssistantQuery(message);
+  const phoneWanted = PHONE_INTENT.test(message);
+  const productTokens = meaningfulTokens(parsed.product, phoneWanted);
+  const shopTokens = meaningfulTokens(parsed.shop, phoneWanted);
+  const tokens = productTokens.length ? productTokens : shopTokens;
+  const specific = tokens.length > 0;
+  // أطول كلمة هي الأخصّ لبحث الخادم (ilike على الاسم/الوصف/الدكان)؛
+  // سؤال عام بلا كلمات محددة يجلب الأرخص تحت السقف نفسه.
+  const q = specific ? [...tokens].sort((a, b) => b.length - a.length)[0] : undefined;
+
+  let fetched: Offer[] = [];
   try {
-    allOffers = await fetchOffers({});
+    fetched = await fetchOffers({ q, limit: ASSISTANT_CONTEXT_LIMIT });
   } catch (err) {
     // فشل الجلب ليس قاعدة فارغة (كونان 2026-12-16): لا نرسل للمساعد
     // سياقاً كاذباً «لا منتجات» بل نرد بصدق أن الجلب تعذّر الآن.
@@ -61,14 +108,38 @@ export async function askAssistant(
     };
   }
 
-  let context = "قاعدة البيانات فارغة ولا توجد منتجات مسجلة حالياً.";
-  if (allOffers && allOffers.length > 0) {
-    context = allOffers
+  // حارس ثانٍ قبل الإرسال: حتى لو رجع الجلب بعرض غير مطابق، لا يصل
+  // إلى النموذج. كل كلمات المنتج يجب أن تظهر في العرض، وكلمات
+  // الدكان في اسم الدكان أو صاحبه.
+  const matched = fetched
+    .filter((o) => {
+      if (!specific) return true;
+      const haystack =
+        `${o.name} ${o.description ?? ""} ${o.category} ${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
+      const shopText = `${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
+      if (shopTokens.length && !shopTokens.every((t) => shopText.includes(t))) return false;
+      return tokens.every((t) => haystack.includes(t));
+    })
+    .sort((a, b) => a.price_syp - b.price_syp)
+    .slice(0, ASSISTANT_CONTEXT_LIMIT);
+
+  let context: string;
+  if (matched.length > 0) {
+    context = matched
       .map(
         (o) =>
-          `المنتج: ${o.name} | الفئة: ${o.category} | السعر: ${o.price_syp} ل.س (${o.price_usd} $) | المخزون: ${o.stock} ${o.unit} | الدكان: ${o.shop.name} (صاحب الدكان: ${o.shop.owner_name}) | العنوان: ${o.shop.address} | الهاتف: ${o.shop.phone}`
+          `المنتج: ${o.name} | الفئة: ${o.category} | السعر: ${o.price_syp} ل.س (${o.price_usd} $) | المخزون: ${o.stock} ${o.unit} | الدكان: ${o.shop.name} (صاحب الدكان: ${o.shop.owner_name}) | العنوان: ${o.shop.address}` +
+          // الهاتف لا يصل إلى مزوّد النموذج إلا إذا سأل عنه المستخدم
+          // صراحة، وحينها لهذه العروض المطابقة فقط.
+          (phoneWanted ? ` | الهاتف: ${o.shop.phone}` : "")
       )
       .join("\n");
+  } else if (specific) {
+    // لا مطابقة لطلب محدد ليست «قاعدة فارغة»: السوق قد يكون مليئاً
+    // بغير ما سُئل عنه، والمساعد يجب أن يقول ذلك بصدق.
+    context = "لا توجد عروض مطابقة لطلب المستخدم في السوق حالياً.";
+  } else {
+    context = "قاعدة البيانات فارغة ولا توجد منتجات مسجلة حالياً.";
   }
 
   try {
@@ -80,34 +151,14 @@ export async function askAssistant(
       throw error || new Error("Invalid response from assistant function");
     }
 
-    const parsed = parseAssistantQuery(message);
-    let matchedOffers = allOffers;
-    if (parsed.shop) {
-      const sQuery = parsed.shop.toLowerCase();
-      matchedOffers = matchedOffers.filter(
-        (o) =>
-          o.shop.name.toLowerCase().includes(sQuery) ||
-          o.shop.owner_name.toLowerCase().includes(sQuery)
-      );
-    }
-    if (parsed.product) {
-      const pQuery = parsed.product.toLowerCase();
-      matchedOffers = matchedOffers.filter((o) => o.name.toLowerCase().includes(pQuery));
-    }
-    if (!parsed.shop && !parsed.product && message.length > 2) {
-      const q = message.toLowerCase();
-      matchedOffers = matchedOffers.filter(
-        (o) =>
-          o.name.toLowerCase().includes(q) ||
-          o.shop.name.toLowerCase().includes(q) ||
-          o.shop.owner_name.toLowerCase().includes(q)
-      );
-    }
-    matchedOffers.sort((a, b) => a.price_syp - b.price_syp);
-
     return {
       reply: data.reply,
-      offers: matchedOffers.slice(0, 5),
+      // البطاقات لطلب محدد، أو لسؤال عام يطلب عروضاً فعلاً («أرخص»/
+      // «عروض») — تحية وحدها لا تعرض بطاقات بلا سبب.
+      offers:
+        specific || /أرخص|الأرخص|عروض|منتجات|عندكم/.test(message)
+          ? matched.slice(0, 5)
+          : [],
     };
   } catch (err) {
     console.error("askAssistant error:", err);
