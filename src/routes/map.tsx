@@ -25,6 +25,26 @@ function MapPage() {
     <main className="space-y-4 px-4 pt-4">
       <h1 className="text-2xl font-extrabold">🗺️ خريطة قرية أبو جرين</h1>
       <p className="text-muted-foreground">قرية أبو جرين قرب السفيرة في محافظة حلب.</p>
+      {/* فشل الجلب لا يُعرض خريطة فارغة كأن القرية بلا دكاكين: رسالة
+          تحميل أثناء الجلب، ورسالة خطأ صريحة مع إعادة محاولة عند
+          الفشل (نفس صدق صفحة المفضلة والمنتج). */}
+      {shops.isLoading && <p className="text-muted-foreground">جارِ تحميل الدكاكين...</p>}
+      {shops.isError && (
+        <div className="space-y-2">
+          <p className="text-destructive">
+            تعذّر تحميل الدكاكين — قد يكون الاتصال منقطعاً أو الخدمة غير متاحة حالياً.
+          </p>
+          <button
+            type="button"
+            onClick={() => void shops.refetch()}
+            className="rounded-xl border border-border bg-card px-4 py-2 text-lg font-bold"
+          >
+            حاول مجدداً
+          </button>
+        </div>
+      )}
+      {shops.data && (
+        <>
       <MapBox shops={shops.data ?? []} height="55vh" />
       <ul className="space-y-2">
         {(shops.data ?? []).map((s) => (
@@ -38,6 +58,8 @@ function MapPage() {
           </li>
         ))}
       </ul>
+        </>
+      )}
     </main>
   );
 }

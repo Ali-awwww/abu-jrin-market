@@ -18,7 +18,13 @@ export function ProductImage({
     return (
       <button
         type="button"
-        onClick={() => setShowAnyway(true)}
+        // الزر قد يعيش داخل رابط بطاقة (OfferMiniCard في الرئيسية):
+        // الضغطة لعرض الصورة في مكانها فقط، لا لتنقّل الرابط الأب.
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setShowAnyway(true);
+        }}
         className={`flex flex-col items-center justify-center gap-1 border border-dashed border-input bg-secondary text-center text-sm font-bold text-muted-foreground ${className ?? ""}`}
       >
         <span className="text-2xl">🖼️</span>

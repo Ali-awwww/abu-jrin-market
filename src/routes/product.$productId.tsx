@@ -33,7 +33,7 @@ export const Route = createFileRoute("/product/$productId")({
 
 const REPORT_REASONS = ["سعر خادع", "الصورة ليست للمنتج", "الدكان مغلق نهائياً", "غير ذلك"] as const;
 
-function ProductPage() {
+export function ProductPage() {
   const { productId } = Route.useParams();
   const location = useBuyerLocation();
   const pos = location.pos;
@@ -67,6 +67,17 @@ function ProductPage() {
   }, [o]);
 
   if (q.isLoading) return <p className="p-6 text-center text-xl text-muted-foreground">جارِ التحميل...</p>;
+  // fetchProduct ترمي عند فشل الشبكة/الخادم ولا ترجع null إلا لمنتج غير
+  // موجود فعلاً: فشل الجلب ليس حذفاً، ورسالته صادقة لا تلوم اتصال
+  // المستخدم وحده. إن بقيت بيانات سابقة (o) تُعرض كما هي رغم فشل تحديثها.
+  if (q.isError && !o) {
+    return (
+      <div className="space-y-4 p-6 text-center">
+        <p className="text-xl text-destructive">تعذّر تحميل المنتج — قد يكون انقطاعاً مؤقتاً في الاتصال أو عطلاً في الخادم، وليس حذفاً للمنتج.</p>
+        <Button size="xl" disabled={q.isFetching} onClick={() => void q.refetch()}>حاول مجدداً</Button>
+      </div>
+    );
+  }
   if (!o) return <p className="p-6 text-center text-xl text-muted-foreground">المنتج غير موجود</p>;
   const isOwner = !!user && o.shop.owner_id === user.id;
   const tempClosed = isShopTemporarilyClosed(o.shop);
