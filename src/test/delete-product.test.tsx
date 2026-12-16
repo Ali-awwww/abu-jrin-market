@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { deleteProduct, renewProduct, setProductVisible, type Product } from "@/lib/market";
+import { deleteProduct, renewProduct, setProductAvailable, setProductVisible, type Product } from "@/lib/market";
 import { DeleteProductButton } from "@/routes/my-shop";
 
 const deleteEq2 = vi.hoisted(() => vi.fn());
@@ -43,19 +43,35 @@ const product: Product = {
   visible: true,
 };
 
+// سلسلة حذف ترجع الصفوف المحذوفة فعلاً عبر .select("id") — صفر صفوف
+// يعني أن الحذف لم يمسّ شيئاً (حُذف من جلسة أخرى أو منعته السياسة).
+function mockDeleteResult(result: { data: { id: string }[] | null; error: { message: string } | null }) {
+  deleteEq2.mockReturnValue({ select: () => Promise.resolve(result) });
+}
+
+// سلسلة تحديث: التجديد يقرأ .select("updated_at").maybeSingle()،
+// والإظهار/التوفر يقرآن .select("id") كمصفوفة صفوف معدّلة فعلاً.
+function mockUpdateResult(result: {
+  renew: { data: { updated_at: string } | null; error: { message: string } | null };
+  rows: { data: { id: string }[] | null; error: { message: string } | null };
+}) {
+  updateEq2.mockReturnValue({
+    select: (columns: string) =>
+      columns === "updated_at"
+        ? { maybeSingle: () => Promise.resolve(result.renew) }
+        : Promise.resolve(result.rows),
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  deleteEq2.mockResolvedValue({ error: null });
+  mockDeleteResult({ data: [{ id: "p-1" }], error: null });
   deleteEq1.mockReturnValue({ eq: deleteEq2 });
   deleteFn.mockReturnValue({ eq: deleteEq1 });
-  // renewProduct يقرأ الصف الراجع (.select().maybeSingle()) للتحقق من
-  // الرفع الفعلي، بينما setProductVisible ينتظر السلسلة مباشرة — فالمحاكاة
-  // قابلة للانتظار وتحمل select معاً، والقيمة نفسها للمسارين.
-  const updateResult = { data: { updated_at: new Date().toISOString() }, error: null };
-  updateEq2.mockImplementation(() => ({
-    then: (resolve: (v: typeof updateResult) => void) => resolve(updateResult),
-    select: () => ({ maybeSingle: () => Promise.resolve(updateResult) }),
-  }));
+  mockUpdateResult({
+    renew: { data: { updated_at: new Date().toISOString() }, error: null },
+    rows: { data: [{ id: "p-1" }], error: null },
+  });
   updateEq1.mockReturnValue({ eq: updateEq2 });
   updateFn.mockReturnValue({ eq: updateEq1 });
   fromFn.mockReturnValue({ delete: deleteFn, update: updateFn });
@@ -76,7 +92,7 @@ describe("delete product", () => {
   });
 
   it("a failed delete leaves the row and the photo untouched", async () => {
-    deleteEq2.mockResolvedValue({ error: { message: "row-level security" } });
+    mockDeleteResult({ data: null, error: { message: "row-level security" } });
     const res = await deleteProduct(product);
     expect(res.ok).toBe(false);
     expect(removeFn).not.toHaveBeenCalled();
@@ -113,7 +129,7 @@ describe("delete product", () => {
   });
 
   it("a failed delete toasts an Arabic error and does not refresh", async () => {
-    deleteEq2.mockResolvedValue({ error: { message: "offline" } });
+    mockDeleteResult({ data: null, error: { message: "offline" } });
     const onDeleted = vi.fn();
     render(<DeleteProductButton product={product} shopId="shop-1" onDeleted={onDeleted} />);
     fireEvent.click(screen.getByLabelText("حذف"));
@@ -149,7 +165,10 @@ describe("delete product", () => {
   });
 
   it("a failed visibility update reports not-ok", async () => {
-    updateEq2.mockResolvedValue({ error: { message: "row-level security" } });
+    mockUpdateResult({
+      renew: { data: null, error: { message: "row-level security" } },
+      rows: { data: null, error: { message: "row-level security" } },
+    });
     const res = await setProductVisible(product, true);
     expect(res.ok).toBe(false);
     expect(res.error).toBe("row-level security");
@@ -165,13 +184,71 @@ describe("delete product", () => {
   });
 
   it("a failed renew reports not-ok", async () => {
-    const fail = { data: null, error: { message: "row-level security" } };
-    updateEq2.mockImplementation(() => ({
-      then: (resolve: (v: typeof fail) => void) => resolve(fail),
-      select: () => ({ maybeSingle: () => Promise.resolve(fail) }),
-    }));
+    mockUpdateResult({
+      renew: { data: null, error: { message: "row-level security" } },
+      rows: { data: null, error: { message: "row-level security" } },
+    });
     const res = await renewProduct(product);
     expect(res.ok).toBe(false);
     expect(res.error).toBe("row-level security");
+  });
+
+  // صفر صفوف بلا خطأ (حُذف المنتج من جلسة أخرى، أو صار الدكان
+  // pending/rejected فمنعت سياسة التحديث): لا نجاح كاذب في أي تعديل.
+  it("renew updating zero rows (data=null, no error) is an honest failure, not renew-too-soon", async () => {
+    mockUpdateResult({
+      renew: { data: null, error: null },
+      rows: { data: [], error: null },
+    });
+    const res = await renewProduct({ ...product, updated_at: "2026-12-14T00:00:00.000Z" });
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("product-not-changed");
+  });
+
+  it("visibility update touching zero rows is an honest failure", async () => {
+    mockUpdateResult({
+      renew: { data: null, error: null },
+      rows: { data: [], error: null },
+    });
+    const res = await setProductVisible(product, false);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("product-not-changed");
+  });
+
+  it("availability toggle is scoped to the product inside its own shop and succeeds on one row", async () => {
+    const res = await setProductAvailable(product, false);
+    expect(res.ok).toBe(true);
+    expect(fromFn).toHaveBeenCalledWith("products");
+    expect(updateFn).toHaveBeenCalledWith({ is_available: false });
+    expect(updateEq1).toHaveBeenCalledWith("id", "p-1");
+    expect(updateEq2).toHaveBeenCalledWith("shop_id", "shop-1");
+  });
+
+  it("availability update touching zero rows is an honest failure", async () => {
+    mockUpdateResult({
+      renew: { data: null, error: null },
+      rows: { data: [], error: null },
+    });
+    const res = await setProductAvailable(product, false);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("product-not-changed");
+  });
+
+  it("a failed availability update reports not-ok", async () => {
+    mockUpdateResult({
+      renew: { data: null, error: { message: "row-level security" } },
+      rows: { data: null, error: { message: "row-level security" } },
+    });
+    const res = await setProductAvailable(product, true);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("row-level security");
+  });
+
+  it("delete touching zero rows is an honest failure and the photo is NOT removed", async () => {
+    mockDeleteResult({ data: [], error: null });
+    const res = await deleteProduct(product);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("product-not-changed");
+    expect(removeFn).not.toHaveBeenCalled();
   });
 });

@@ -802,6 +802,10 @@ export async function renewProduct(p: { id: string; shop_id: string; updated_at?
     .select("updated_at")
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
+  // صفر صفوف بلا خطأ (data=null من maybeSingle): المنتج حُذف من جلسة
+  // أخرى أو صار الدكان pending/rejected فمنعت سياسة التحديث — لم يتغيّر
+  // شيء، فلا نجاح كاذب ولا تسجيل تجديد محلي، وليست حالة «جدّدت اليوم».
+  if (!data) return { ok: false, error: "product-not-changed" };
   const prev = Date.parse(p.updated_at ?? "");
   const next = Date.parse((data as { updated_at?: string } | null)?.updated_at ?? "");
   if (!Number.isNaN(prev) && !Number.isNaN(next) && next <= prev)
@@ -878,8 +882,12 @@ export function markProductRenewed(productId: string, now: number = Date.now()):
  * سياسة RLS تفرض الملكية أيضاً على الخادم.
  */
 export async function setProductVisible(p: { id: string; shop_id: string }, visible: boolean): Promise<{ ok: boolean; error?: string }> {
-  const { error } = await supabase.from("products").update({ visible }).eq("id", p.id).eq("shop_id", p.shop_id);
+  // نقرأ الصفوف المعدّلة فعلاً (.select("id")) مثل decidePendingShop:
+  // صفر صفوف بلا خطأ (حُذف المنتج أو منعته سياسة التحديث) فشل صريح
+  // «product-not-changed» بدل إعلان نجاح لم يغيّر شيئاً.
+  const { data, error } = await supabase.from("products").update({ visible }).eq("id", p.id).eq("shop_id", p.shop_id).select("id");
   if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "product-not-changed" };
   return { ok: true };
 }
 
@@ -891,8 +899,11 @@ export async function setProductVisible(p: { id: string; shop_id: string }, visi
  * المنتج كما كان دون إعادة إدخال الكمية.
  */
 export async function setProductAvailable(p: { id: string; shop_id: string }, available: boolean): Promise<{ ok: boolean; error?: string }> {
-  const { error } = await supabase.from("products").update({ is_available: available }).eq("id", p.id).eq("shop_id", p.shop_id);
+  // كـ setProductVisible: .select("id") وصفر صفوف = فشل صريح
+  // «product-not-changed» بدل نجاح كاذب بلا أي تغيير فعلي.
+  const { data, error } = await supabase.from("products").update({ is_available: available }).eq("id", p.id).eq("shop_id", p.shop_id).select("id");
   if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "product-not-changed" };
   return { ok: true };
 }
 /**
@@ -905,8 +916,13 @@ export async function setProductAvailable(p: { id: string; shop_id: string }, av
  * فشل حذف الصورة يُسجَّل كتحذير (console.warn) مع معرّف المنتج ومسار الصورة حتى لا تبقى صور يتيمة صامتة.
  */
 export async function deleteProduct(p: { id: string; shop_id: string; photo_url: string | null }): Promise<{ ok: boolean; error?: string }> {
-  const { error } = await supabase.from("products").delete().eq("id", p.id).eq("shop_id", p.shop_id);
+  // نقرأ الصفوف المحذوفة فعلاً (.select("id")): صفر صفوف بلا خطأ يعني
+  // أن الصف لم يُحذف (حُذف من جلسة أخرى أو منعته السياسة) — فشل صريح
+  // «product-not-changed»، ولا تُحذف الصورة من التخزين أبداً قبل تأكد
+  // حذف الصف، وإلا بقي منتج حي بلا صورة.
+  const { data, error } = await supabase.from("products").delete().eq("id", p.id).eq("shop_id", p.shop_id).select("id");
   if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "product-not-changed" };
   if (p.photo_url) {
     const { error: photoError } = await supabase.storage.from("product-photos").remove([p.photo_url]);
     if (photoError) {
