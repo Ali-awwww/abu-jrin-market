@@ -59,6 +59,10 @@ function newDebtId(): string {
 /** رسالة الرفض الموحدة لملف نسخة احتياطية غير صالح. */
 export const INVALID_BACKUP_MESSAGE = "ملف النسخة الاحتياطية غير صالح — لم يتغير أي شيء";
 
+/** رسالة رفض دفعة مؤرخة قبل الدين الذي تسدّده (عيب كونان — v1.5.20). */
+export const PAYMENT_BEFORE_DEBT_MESSAGE =
+  "تاريخ الدفعة قبل تاريخ الدين — لا يمكن تسجيل دفعة قبل وجود الدين؛ صحّح التاريخ";
+
 /* ---------- المحوّل: ليرة قديمة ← جديدة ---------- */
 
 /**
@@ -294,9 +298,22 @@ function unpaidInvoices(doc: DebtsDoc, customerId: string): DebtInvoice[] {
 }
 
 /**
+ * المستحق المؤهل بتاريخ دفعة (v1.5.20): مجموع متبقي الفواتير غير
+ * المسددة التي تاريخها ≤ تاريخ الدفعة. دفعة لا تسدّد ديناً لم يوجد
+ * بعد بتاريخها — وإلا ظهر رصيد سالب في السجل (عيب كونان).
+ */
+export function customerEligibleOutstanding(doc: DebtsDoc, customerId: string, date: string): number {
+  return unpaidInvoices(doc, customerId)
+    .filter((i) => i.date <= date)
+    .reduce((sum, i) => sum + invoiceRemaining(doc, i.id), 0);
+}
+
+/**
  * يسجّل دفعة لزبون ويخصّصها من أقدم فاتورة غير مسددة (FIFO): تستهلك
  * الدفعة من الأقدم فالأقدم، وتُسجَّل كل حصة في allocations. الدفعة
- * الأكبر من المستحق مرفوضة — لا رصيد دائن في v1.
+ * الأكبر من المستحق مرفوضة — لا رصيد دائن في v1. ومنذ v1.5.20
+ * التخصيص للفواتير المؤهلة بتاريخ الدفعة فقط (تاريخها ≤ تاريخ
+ * الدفعة)، وما تجاوز المؤهل مرفوض برسالة واضحة.
  */
 export function addPayment(
   doc: DebtsDoc,
@@ -310,9 +327,11 @@ export function addPayment(
   validateDebtDate(date, now);
   const outstanding = customerOutstanding(doc, customerId);
   if (amount > outstanding) throw new RangeError("المبلغ أكبر من المتبقي على الزبون");
+  if (amount > customerEligibleOutstanding(doc, customerId, date))
+    throw new RangeError(PAYMENT_BEFORE_DEBT_MESSAGE);
   let left = amount;
   const allocations: { invoiceId: string; amount: number }[] = [];
-  for (const inv of unpaidInvoices(doc, customerId)) {
+  for (const inv of unpaidInvoices(doc, customerId).filter((i) => i.date <= date)) {
     if (left <= 0) break;
     const take = Math.min(left, invoiceRemaining(doc, inv.id));
     if (take > 0) {
@@ -347,6 +366,11 @@ export function addPaymentToGroup(
   validateDebtDate(date, now);
   const totalOutstanding = ids.reduce((s, id) => s + customerOutstanding(doc, id), 0);
   if (amount > totalOutstanding) throw new RangeError("المبلغ أكبر من المتبقي على الزبون");
+  // v1.5.20: السقف هو مجموع المؤهل بتاريخ الدفعة عبر الأعضاء، وحصة
+  // كل عضو محدودة بمؤهله هو — فلا تُخصَّص دفعة لفاتورة لاحقة لتاريخها
+  // ولا يُرفض توزيع صالح عبر الأعضاء.
+  const totalEligible = ids.reduce((s, id) => s + customerEligibleOutstanding(doc, id, date), 0);
+  if (amount > totalEligible) throw new RangeError(PAYMENT_BEFORE_DEBT_MESSAGE);
   // الأعضاء بتاريخ أقدم دين غير مسدد لكل منهم (بلا دين آخراً).
   const ordered = [...ids].sort((x, y) => {
     const dx = customerOldestUnpaidDate(doc, x);
@@ -361,7 +385,7 @@ export function addPaymentToGroup(
   const payments: DebtPayment[] = [];
   for (const id of ordered) {
     if (left <= 0) break;
-    const take = Math.min(left, customerOutstanding(next, id));
+    const take = Math.min(left, customerEligibleOutstanding(next, id, date));
     if (take <= 0) continue;
     const r = addPayment(next, id, take, date, now);
     next = r.doc;
@@ -448,6 +472,16 @@ export function partitionCustomers(doc: DebtsDoc): { active: DebtCustomer[]; arc
 export function customerOldestUnpaidDate(doc: DebtsDoc, customerId: string): string | null {
   const unpaid = unpaidInvoices(doc, customerId);
   return unpaid.length ? unpaid[0]!.date : null;
+}
+
+/** تاريخ أقدم فاتورة غير مسددة بين أعضاء مجموعة هواتف، أو null بلا دين. */
+export function groupOldestUnpaidDate(doc: DebtsDoc, customerIds: string[]): string | null {
+  let oldest: string | null = null;
+  for (const id of customerIds) {
+    const d = customerOldestUnpaidDate(doc, id);
+    if (d != null && (oldest == null || d < oldest)) oldest = d;
+  }
+  return oldest;
 }
 
 /** نطاق الزبون = نطاق أقدم فاتورة غير مسددة له. */
@@ -822,6 +856,9 @@ export function validateDebtsDoc(value: unknown): DebtsDoc {
       if (typeof a.invoiceId !== "string") throw invalid();
       const inv = invoiceIds.get(a.invoiceId);
       if (!inv || inv.customerId !== p.customerId) throw invalid();
+      // v1.5.20: تخصيص تاريخ دفعته قبل تاريخ فاتورته = وثيقة غير
+      // صالحة — نسخة تحمل العيب تُرفض كلها ذرّياً كالمعتاد.
+      if ((p.date as string) < inv.date) throw invalid();
       if (typeof a.amount !== "number" || !Number.isInteger(a.amount) || a.amount <= 0) throw invalid();
       sum += a.amount;
     }

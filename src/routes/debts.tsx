@@ -28,6 +28,7 @@ import {
   exportDebtsJson,
   filterCustomers,
   formatOldPrimary,
+  groupOldestUnpaidDate,
   groupCustomersByPhone,
   groupOverdueBand,
   invoiceRemaining,
@@ -994,6 +995,10 @@ function AddPaymentSheet({ open, group, doc, onClose, onApply }: {
   const [currency, setCurrency] = useState<"old" | "new">("old");
   const [date, setDate] = useState(() => localDateString(new Date()));
   if (!group) return null;
+  // v1.5.20: منع من المنبع — تاريخ الدفعة بين أقدم فاتورة غير مسددة
+  // في المجموعة واليوم؛ ورفض المنطق في debts.ts هو الحارس الأخير.
+  const minDate = groupOldestUnpaidDate(doc, group.members.map((c) => c.id));
+  const today = localDateString(new Date());
   function submit(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -1016,7 +1021,7 @@ function AddPaymentSheet({ open, group, doc, onClose, onApply }: {
         </p>
         <AmountField amount={amount} setAmount={setAmount} currency={currency} setCurrency={setCurrency} />
         <label className="block text-lg font-bold">تاريخ الدفعة
-          <input type="date" className={fieldCls} aria-label="تاريخ الدفعة" value={date} onChange={(e) => setDate(e.target.value)} required />
+          <input type="date" className={fieldCls} aria-label="تاريخ الدفعة" value={date} min={minDate ?? undefined} max={today} onChange={(e) => setDate(e.target.value)} required />
         </label>
         <Button size="xl" className="h-[52px] w-full">تسجيل دفعة</Button>
         <Button type="button" variant="outline" size="xl" className="h-[52px] w-full" onClick={onClose}>إلغاء</Button>
