@@ -380,6 +380,10 @@ export const hasUsdPrice = (n: number) => Number(n) >= 0.01;
 export function intlPhone(phone: string) {
   let d = phone.replace(/\D/g, "");
   if (d.startsWith("00")) d = d.slice(2);
+  // الجوال السوري العاري (9 أرقام تبدأ بـ9، بلا صفر ولا رمز دولة)
+  // يُطبَّع إلى 963… (كونان 2026-12-17): كان 944123456 يصنع بريداً
+  // اصطناعياً مختلفاً عن 0944123456 فلا يدخل صاحبه أو ينشئ حسابين.
+  if (/^9\d{8}$/.test(d)) d = "963" + d;
   if (d.startsWith("0")) d = "963" + d.slice(1);
   // صفر الجذع بعد رمز الدولة (+963 0944…) يُحذف (كونان 2026-12-16):
   // كان يُخزَّن الرقم بصفر زائد فلا يصل واتساب ولا يطابق صاحبه.
@@ -533,7 +537,8 @@ function damascusWallToMs(year: number, month: number, day: number, hour: number
  * مغرب الغد بدل طابع ماضٍ — فلا تذكير ميت ولا رسالة واتساب بتسمية
  * منتهية. نموذج الحجز يخفي الخيار أصلاً بعد 18:00 عبر
  * availablePickupOptions؛ التدوير هنا حماية للمسار القديم والاستدعاء
- * المباشر.)
+ * المباشر. إعادة الحجز بعد 18:00 تصحّح التسمية نفسها إلى «غداً قبل
+ * المغرب» — انظر newRebookBooking — فلا تسمية «اليوم» فوق موعد غدٍ.)
  */
 export function pickupTimeToMs(label: string, now: number = Date.now()): number | null {
   if (label === "اليوم بعد ساعة") return now + 3600_000;
@@ -552,6 +557,10 @@ export function pickupTimeToMs(label: string, now: number = Date.now()): number 
     return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 9, 0);
   if (label === "غداً ظهراً")
     return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 12, 0);
+  // تسمية مشتقة من إعادة الحجز بعد المغرب (ليست خيار نموذج): مغرب
+  // الغد 18:00 دمشق دائماً، فتبقى التسمية صادقة عند أي إعادة لاحقة.
+  if (label === "غداً قبل المغرب")
+    return damascusWallToMs(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), 18, 0);
   return null;
 }
 
@@ -795,8 +804,21 @@ export function searchOrFilter(q: string): string {
   const pattern = `%${escapeLike(cleaned)}%`;
   return `name.ilike.${pattern},description.ilike.${pattern},shop.name.ilike.${pattern}`;
 }
-export function phoneToEmail(phone: string) { // Synthetic email, never mailed; domain must resolve in DNS (Supabase validates it).
-  return `${intlPhone(phone)}@bgthgxflcrikwbybvebz.supabase.co`;
+// Synthetic email, never mailed; domain must resolve in DNS (Supabase validates it).
+const SYNTHETIC_EMAIL_DOMAIN = "bgthgxflcrikwbybvebz.supabase.co";
+export function phoneToEmail(phone: string) {
+  return `${intlPhone(phone)}@${SYNTHETIC_EMAIL_DOMAIN}`;
+}
+
+/**
+ * بريد حساب قديم سُجّل بالصيغة العارية قبل تطبيع v1.5.25 (944123456@…)
+ * — لدخول احتياطي واحد عند فشل الدخول بالصيغة المطبّعة، بنفس كلمة
+ * السر ودون إنشاء حساب. يرجع null لغير الجوال السوري (9639 + 8 أرقام).
+ */
+export function legacyBarePhoneEmail(phone: string): string | null {
+  const intl = intlPhone(phone);
+  if (!/^9639\d{8}$/.test(intl)) return null;
+  return `${intl.slice(3)}@${SYNTHETIC_EMAIL_DOMAIN}`;
 }
 
 export async function withPhotoUrls<T extends { photo_url: string | null }>(items: T[]) {

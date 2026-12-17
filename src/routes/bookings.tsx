@@ -268,8 +268,8 @@ function BookingsPage() {
       persistBookings(next);
       setList(next);
     })();
-    window.open(bookingLink(shop!.phone, offer!.name, offer!.unit, b.qty, b.pickupTime), "_blank", "noopener");
-    toast.success("تم حفظ الحجز الجديد في «حجوزاتي» — أرسل رسالة واتساب ليؤكده صاحب الدكان");
+    window.open(bookingLink(shop!.phone, offer!.name, offer!.unit, b.qty, local.pickupTime), "_blank", "noopener");
+    toast.success(`تم حفظ الحجز الجديد في «حجوزاتي» — الاستلام: ${local.pickupTime} — أرسل رسالة واتساب ليؤكده صاحب الدكان`);
   }
 
   return (

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { intlPhone, phoneToEmail } from "@/lib/market";
+import { intlPhone, legacyBarePhoneEmail, phoneToEmail } from "@/lib/market";
 import { clearLegacyDebtsOnLogout, clearNotifications, isComfortableView, isDataSaver, loadNotifications, markAllNotificationsRead, setComfortableView, setDataSaver, unreadNotificationCount } from "@/lib/local";
 import { fieldCls } from "@/lib/ui";
 import UpdateSection from "@/components/UpdateSection";
@@ -70,10 +70,20 @@ function Account() {
     if (password.length < 6) return void toast.error("كلمة السر 6 أحرف على الأقل");
     setBusy(true);
     const email = phoneToEmail(phone);
-    const res =
+    let res =
       mode === "signup"
         ? await supabase.auth.signUp({ email, password, options: { data: { phone: intlPhone(phone).replace(/^963/, "0"), full_name: name } } })
         : await supabase.auth.signInWithPassword({ email, password });
+    // حساب قديم سُجّل بالصيغة العارية (944123456) قبل تطبيع v1.5.25:
+    // محاولة دخول واحدة ببريده القديم ونفس كلمة السر — لا إنشاء حساب،
+    // وإن فشلت تبقى رسالة الخطأ العامة نفسها فلا يُكشف وجود الحساب.
+    if (mode === "login" && res.error) {
+      const legacy = legacyBarePhoneEmail(phone);
+      if (legacy && legacy !== email) {
+        const retry = await supabase.auth.signInWithPassword({ email: legacy, password });
+        if (!retry.error) res = retry;
+      }
+    }
     setBusy(false);
     if (res.error) {
       toast.error(mode === "signup" ? (/already registered/i.test(res.error.message || "") ? "هذا الرقم مسجل مسبقاً، جرّب تسجيل الدخول" : "تعذّر إنشاء الحساب: " + (res.error.message || "")) : (/email not confirmed/i.test(res.error.message || "") ? "الحساب غير مؤكّد بعد" : "الرقم أو كلمة السر غير صحيحة"));

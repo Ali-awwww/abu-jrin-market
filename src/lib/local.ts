@@ -8,7 +8,7 @@
 // لا أرقام هواتف ولا بيانات شخصية أخرى تُخزَّن هنا أبداً.
 
 import { supabase } from "@/integrations/supabase/client";
-import { isProductAvailable, MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
+import { availablePickupOptions, isProductAvailable, MAX_BOOKING_QTY, pickupTimeToMs } from "./market";
 import { emptyDebtsDoc, validateDebtsDoc, type DebtsDoc } from "./debts";
 
 const PREFIX = "abu-jrin-";
@@ -417,10 +417,22 @@ export function persistBookings(list: LocalBooking[]): void {
  * لو كان القديم picked_up أو ملغى). الطابع الزمني يُعاد حسابه من
  * التسمية لحظة إعادة الحجز (pickupTimeToMs) لأن طابع الحجز القديم
  * قد يكون ماضياً؛ وإن تعذّر تحليل التسمية يُحفَظ الطابع القديم.
+ * (عيب كونان 2026-12-17: إعادة حجز «اليوم قبل المغرب» بعد 18:00
+ * دمشق كانت تنسخ التسمية بينما pickupAt يدوَّر إلى مغرب الغد —
+ * «اليوم» في الواجهة وواتساب فوق موعد غدٍ. التسمية تُصحَّح هنا،
+ * عند قمع الحجز الجديد الوحيد، إلى «غداً قبل المغرب» فتطابق
+ * الموعد المخزّن؛ وواتساب يرسل تسمية الحجز الجديد لا القديم.)
  * saveBooking يمنح الحجز الجديد id/clientKey جديدين، فلا يندمج
  * مع القديم ولا يكتبه فوقه أبداً.
  */
-export function newRebookBooking(b: LocalBooking): Omit<LocalBooking, "id" | "createdAt"> {
+export function newRebookBooking(
+  b: LocalBooking,
+  now: number = Date.now(),
+): Omit<LocalBooking, "id" | "createdAt"> {
+  const pickupTime =
+    b.pickupTime === "اليوم قبل المغرب" && !availablePickupOptions(now).includes(b.pickupTime)
+      ? "غداً قبل المغرب"
+      : b.pickupTime;
   return {
     productId: b.productId,
     productName: b.productName,
@@ -428,8 +440,8 @@ export function newRebookBooking(b: LocalBooking): Omit<LocalBooking, "id" | "cr
     shopName: b.shopName,
     qty: b.qty,
     unit: b.unit,
-    pickupTime: b.pickupTime,
-    pickupAt: pickupTimeToMs(b.pickupTime) ?? b.pickupAt ?? null,
+    pickupTime,
+    pickupAt: pickupTimeToMs(pickupTime, now) ?? b.pickupAt ?? null,
     status: "pending",
   };
 }
