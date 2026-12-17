@@ -27,6 +27,17 @@ type Props = {
  *   (VILLAGE_CENTER / VILLAGE_BOUNDS)، ودبابيس الدكاكين وبياناتها
  *   وأسعارها ومخزونها، وروابط الاتجاهات — كلها كما كانت.
  */
+/*
+ * (كونان — v1.5.24): مهلة غطاء التحميل. كان الغطاء المعتم لا يزول إلا
+ * بحدث load لطبقة البلاطات — أي حتى تستقر كل البلاطات المرئية — فبلاطة
+ * واحدة معلّقة على شبكة بطيئة تحجب الدبابيس والحدود المرسومة أصلاً بلا
+ * حد. الآن يزول الغطاء عند أول tileload أو tileerror أو انقضاء هذه
+ * المهلة، أيها أول. 3.5 ثانية: بلاطة OSM الأولى على مقاس قرية صغيرة
+ * تصل عادة خلال ثانية أو ثانيتين حتى على شبكة بطيئة، فلا يظهر تنبيه
+ * لمجرد البطء، وفي الوقت نفسه لا يبقى المستخدم أمام غطاء معتم طويلاً.
+ */
+export const TILE_OVERLAY_TIMEOUT_MS = 3500;
+
 const MINECRAFT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const MINECRAFT_ATTRIBUTION = "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors";
 
@@ -53,6 +64,9 @@ export default function VillageMap({ shops = [], height = 260, picked, onPick }:
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
   const [loading, setLoading] = useState(true);
+  // تنبيه صغير غير حاجب: البلاطات لم تصل (خطأ أو مهلة) لكن الخريطة
+  // والدبابيس والحدود ظاهرة وتعمل.
+  const [tilesFailed, setTilesFailed] = useState(false);
 
   useEffect(() => {
     if (!el.current) return;
@@ -67,11 +81,39 @@ export default function VillageMap({ shops = [], height = 260, picked, onPick }:
       zoomControl: true,
     });
     // بيانات OpenStreetMap الحقيقية — عرض ماين كرافت فقط.
-    L.tileLayer(MINECRAFT_TILE_URL, {
+    // (كونان — v1.5.24): الغطاء يزول عند أول بلاطة تصل (tileload) أو
+    // أول خطأ (tileerror) أو انقضاء المهلة — لا انتظار لحدث load الذي
+    // لا يقع حتى تستقر كل البلاطات المرئية. المستمعات تُسجَّل قبل
+    // addTo حتى لا تفوت بلاطات البداية.
+    let alive = true;
+    let tileArrived = false;
+    const tiles = L.tileLayer(MINECRAFT_TILE_URL, {
       attribution: MINECRAFT_ATTRIBUTION,
       maxZoom: 19,
       bounds,
-    }).on("load", () => setLoading(false)).addTo(m);
+    });
+    const overlayTimer = setTimeout(() => {
+      if (!alive || tileArrived) return;
+      setLoading(false);
+      setTilesFailed(true);
+    }, TILE_OVERLAY_TIMEOUT_MS);
+    const onTileLoad = () => {
+      tileArrived = true;
+      clearTimeout(overlayTimer);
+      if (!alive) return;
+      setLoading(false);
+      setTilesFailed(false);
+    };
+    const onTileError = () => {
+      // بلاطة واحدة فاشلة بعد وصول غيرها لا تستحق تنبيهاً: الخريطة
+      // ظاهرة وتعمل. التنبيه فقط إن لم تصل أي بلاطة بعد.
+      if (!alive || tileArrived) return;
+      setLoading(false);
+      setTilesFailed(true);
+    };
+    tiles.on("tileload", onTileLoad);
+    tiles.on("tileerror", onTileError);
+    tiles.addTo(m);
     // بكسلات ماين كرافت: حواف حادة وألوان مشبعة زاهية على البلاطات نفسها.
     const tilePane = m.getPane("tilePane");
     if (tilePane) {
@@ -93,6 +135,11 @@ export default function VillageMap({ shops = [], height = 260, picked, onPick }:
     layer.current = L.layerGroup().addTo(m);
     map.current = m;
     return () => {
+      // لا setState بعد الفك: أوقف المؤقّت والمستمعات أولاً.
+      alive = false;
+      clearTimeout(overlayTimer);
+      tiles.off("tileload", onTileLoad);
+      tiles.off("tileerror", onTileError);
       m.remove();
       map.current = null;
     };
@@ -140,6 +187,17 @@ export default function VillageMap({ shops = [], height = 260, picked, onPick }:
       {loading && (
         <div className="pointer-events-none absolute inset-0 z-[500] flex animate-pulse items-center justify-center border-4 border-[#1b1b1b] bg-[#7cb342] font-mono text-lg font-black text-white [text-shadow:2px_2px_0_rgba(0,0,0,0.4)]">
           ⏳ جارِ تحميل خريطة ماين كرافت...
+        </div>
+      )}
+      {/* (كونان — v1.5.24): سطر حالة واحد غير حاجب عند تعذّر وصول
+          البلاطات — الخريطة والدبابيس والحدود تبقى ظاهرة وتعمل،
+          ويزول التنبيه فور وصول أول بلاطة. */}
+      {tilesFailed && (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-3 left-1/2 z-[450] w-max max-w-[92%] -translate-x-1/2 border-[3px] border-[#1b1b1b] bg-white px-3 py-1.5 text-center font-mono text-xs font-black text-slate-800 shadow-[4px_4px_0_rgba(0,0,0,0.45)]"
+        >
+          ⚠️ لم تُحمَّل بلاطات الخريطة — الدبابيس وحدود القرية ظاهرة
         </div>
       )}
       {/* مفتاح ألوان العرض فقط — لا يضيف أي طريق أو مبنى أو دكان */}

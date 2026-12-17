@@ -172,7 +172,10 @@ export function Home() {
       )}
 
 
-      {!comfortable && !offers.isError && newest.length > 0 && (
+      {/* (كونان — v1.5.24): «وصل حديثاً» من shownOffers كالأرخص تماماً،
+          فيظهر من النسخة المحفوظة دون اتصال تحت شارة القِدَم نفسها بدل
+          أن يختفي وحده عند فشل الجلب؛ وبلا كاش تكون القائمة فارغة فيختفي. */}
+      {!comfortable && newest.length > 0 && (
         <section>
           <h2 className="mb-3 text-xl font-bold">🆕 وصل حديثاً</h2>
           <p className="mb-3 text-base text-muted-foreground">أحدث المنتجات المضافة أو المحدَّثة في السوق — أي تعديل للمنتج يعيد رفعه إلى الأعلى.</p>
