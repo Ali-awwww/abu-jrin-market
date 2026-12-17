@@ -133,10 +133,16 @@ export async function askAssistant(
   }
   matched.sort((a, b) => a.price_syp - b.price_syp);
   matched.splice(ASSISTANT_CONTEXT_LIMIT);
+  // سؤال عام امتلأ سياقه بالسقف: الجواب من أرخص 30 فقط وليس كل
+  // السوق (كونان 2026-12-17) — يُنبَّه بصدق في السياق وفي الرد
+  // نفسه حتمياً، لا يُترك لاجتهاد النموذج.
+  const partialGeneral = !specific && matched.length >= ASSISTANT_CONTEXT_LIMIT;
 
   let context: string;
   if (matched.length > 0) {
-    context = matched
+    context = (partialGeneral
+      ? `تنبيه: القائمة التالية أرخص ${ASSISTANT_CONTEXT_LIMIT} عرضاً فقط وليست كل منتجات السوق؛ نبّه المستخدم أن الجواب من هذا الجزء.\n`
+      : "") + matched
       .map(
         (o) =>
           `المنتج: ${o.name} | الفئة: ${o.category} | السعر: ${o.price_syp} ل.س (${o.price_usd} $) | المخزون: ${o.stock} ${o.unit} | الدكان: ${o.shop.name} (صاحب الدكان: ${o.shop.owner_name}) | العنوان: ${o.shop.address}` +
@@ -163,7 +169,9 @@ export async function askAssistant(
     }
 
     return {
-      reply: data.reply,
+      reply: partialGeneral
+        ? `${data.reply}\n\nملاحظة: هذا الجواب من أرخص ${ASSISTANT_CONTEXT_LIMIT} عرضاً في السوق، وقد توجد عروض أخرى لم تظهر هنا.`
+        : data.reply,
       // البطاقات لطلب محدد، أو لسؤال عام يطلب عروضاً فعلاً («أرخص»/
       // «عروض») — تحية وحدها لا تعرض بطاقات بلا سبب.
       offers:

@@ -193,26 +193,32 @@ export function checkFollowedShopNewProducts(
   const followed = new Set(loadFollowedShops());
   if (!followed.size) return 0;
   const seen = new Set(loadSeenProductIds());
-  const freshByShop = new Map<string, { name: string; count: number }>();
+  const freshByShop = new Map<string, { name: string; ids: string[] }>();
   for (const o of offers) {
     if (!followed.has(o.shop.id) || seen.has(o.id)) continue;
-    const cur = freshByShop.get(o.shop.id) ?? { name: o.shop.name, count: 0 };
-    cur.count++;
+    const cur = freshByShop.get(o.shop.id) ?? { name: o.shop.name, ids: [] };
+    cur.ids.push(o.id);
     freshByShop.set(o.shop.id, cur);
   }
   let added = 0;
+  const mutedIds = new Set<string>();
   for (const s of freshByShop.values()) {
+    const count = s.ids.length;
     const created = addNotification({
       kind: "new-product",
-      title: s.count === 1 ? `منتج جديد في ${s.name}` : `منتجات جديدة في ${s.name}`,
+      title: count === 1 ? `منتج جديد في ${s.name}` : `منتجات جديدة في ${s.name}`,
       body:
-        s.count === 1
+        count === 1
           ? `أضاف دكان ${s.name} منتجاً جديداً تتابعه.`
-          : `أضاف دكان ${s.name} ${s.count} منتجات جديدة.`,
+          : `أضاف دكان ${s.name} ${count} منتجات جديدة.`,
     });
     if (created) added++;
+    // كُتم الإشعار بمنع التكرار (24 ساعة): لا تُسجَّل عروض هذا
+    // الدكان مرئية، وإلا ضاع الإشعار نهائياً (كونان 2026-12-17) —
+    // تبقى جديدة فيصل إشعارها بعد انتهاء نافذة الكتم.
+    else for (const id of s.ids) mutedIds.add(id);
   }
-  recordSeenProductIds(offers.map((o) => o.id));
+  recordSeenProductIds(offers.map((o) => o.id).filter((id) => !mutedIds.has(id)));
   return added;
 }
 
@@ -956,13 +962,20 @@ export function loadDebts(scope?: DebtsScope): DebtsDoc {
 /** يكتب وثيقة ديون كاملة بعد التحقق منها؛ وثيقة غير صالحة مرفوضة قبل أي كتابة. */
 export function saveDebts(doc: DebtsDoc, scope?: DebtsScope): DebtsDoc {
   const valid = validateDebtsDoc(doc);
-  writeJson(debtsStorageKey(scope), valid);
+  if (!writeJson(debtsStorageKey(scope), valid)) {
+    throw new Error("تعذّر حفظ دفتر الديون — تخزين الجهاز ممتلئ أو محظور");
+  }
   return valid;
 }
 
-/** يكتب وثيقة ديون كاملة في localStorage (للاستعادة بعد تأكيد المستخدم). */
-export function persistDebts(doc: DebtsDoc, scope?: DebtsScope): void {
-  writeJson(debtsStorageKey(scope), doc);
+/**
+ * يكتب وثيقة ديون كاملة في localStorage. يرجع نجاح الكتابة فعلاً
+ * (كونان 2026-12-17): كان يتجاهل نتيجة writeJson فتكذب الواجهة
+ * «تم الحفظ» عند تخزين ممتلئ. على المستدعي إبقاء الحالة السابقة
+ * وإظهار خطأ صريح عند false.
+ */
+export function persistDebts(doc: DebtsDoc, scope?: DebtsScope): boolean {
+  return writeJson(debtsStorageKey(scope), doc);
 }
 
 /** يحذف دفتر نطاق واحد فقط (أو القديم غير المربوط بلا نطاق). */

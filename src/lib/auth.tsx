@@ -55,9 +55,20 @@ export function useAuth() {
     queryKey: ["roles", user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const { data } = await supabase.from("user_roles").select("role").eq("user_id", user!.id);
+      // فشل تحميل الأدوار ليس «ليس مشرفاً» (كونان 2026-12-17):
+      // يُرمى الخطأ فتظهر حالة خطأ صريحة مع إعادة محاولة، ولا
+      // يختفي زر الإدارة بصمت عن المشرف.
+      const { data, error } = await supabase.from("user_roles").select("role").eq("user_id", user!.id);
+      if (error) throw error;
       return (data ?? []).map((r) => r.role);
     },
   });
-  return { user, loading, isAdmin: !!roles.data?.includes("admin") };
+  return {
+    user,
+    loading,
+    isAdmin: !!roles.data?.includes("admin"),
+    rolesError: !!user && roles.isError,
+    rolesLoading: !!user && roles.isLoading,
+    retryRoles: () => roles.refetch(),
+  };
 }

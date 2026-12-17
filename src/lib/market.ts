@@ -353,8 +353,13 @@ export function cheapestToday(offers: Offer[]): Offer[] {
   return [...best.values()];
 }
 export function nearestId(offers: Offer[], from: [number, number]) {
+  // v1.5.23 (كونان): «الأقرب» هو الأقرب المتوفر فعلاً — النافد
+  // (بالمبدّل أو الكمية) والمغلق مؤقتاً يُستثنيان كما في
+  // cheapestIds، وإلا أخذا الشارة واختفى أقرب متوفر حقيقي.
+  // إن استُثني الكل فلا شارة (undefined).
   let best: { id: string; d: number } | null = null;
   for (const o of offers) {
+    if (!isProductAvailable(o) || isShopTemporarilyClosed(o.shop)) continue;
     const d = shopDistance(o.shop, from);
     if (d != null && (!best || d < best.d)) best = { id: o.id, d };
   }

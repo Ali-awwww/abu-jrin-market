@@ -23,7 +23,7 @@ export const Route = createFileRoute("/admin")({
 });
 
 function Admin() {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, loading, rolesError, retryRoles } = useAuth();
   const qc = useQueryClient();
   const pending = useQuery({
     queryKey: ["pending-shops"],
@@ -50,6 +50,13 @@ function Admin() {
     },
   });
   if (loading) return null;
+  if (user && rolesError)
+    return (
+      <main className="space-y-4 p-6 text-center text-xl">
+        <p>تعذّر التحقق من صلاحية المشرف الآن — تحقق من اتصالك.</p>
+        <Button size="xl" className="w-full" onClick={() => void retryRoles()}>إعادة المحاولة</Button>
+      </main>
+    );
   if (!user || !isAdmin)
     return (
       <main className="p-6 text-center text-xl">

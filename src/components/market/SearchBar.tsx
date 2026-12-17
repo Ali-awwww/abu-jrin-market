@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Mic, Search } from "lucide-react";
 
@@ -16,6 +16,21 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
   const [listening, setListening] = useState(false);
   const [voiceMsg, setVoiceMsg] = useState("");
   const navigate = useNavigate();
+  // جلسة الاستماع الجارية (ويب أو Capacitor) ودالة إيقافها: مغادرة
+  // الشاشة توقف الميكروفون فوراً بدل أن يستمر بعدها (عيب كونان
+  // 2026-12-17). وحارس التركيب يمنع ما لا يمنعه الإيقاف وحده: بدء
+  // Capacitor بعد المغادرة أثناء فحص الإذن، ونتيجة/خطأ متأخرين
+  // يصلان بعد الإيقاف فيكتبان حالة على مكوّن غادر.
+  const voiceStopRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      voiceStopRef.current?.();
+      voiceStopRef.current = null;
+    };
+  }, []);
 
   async function startVoice() {
     setVoiceMsg("");
@@ -45,7 +60,20 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
         // حدث onend الخاص بالجلسة الأولى يصل بعد onerror؛ إن بدأ
         // البديل قبله فهو حدث قديم لا يجوز أن يُطفئ حالة الاستماع.
         let awaitingStaleEnd = false;
+        // إيقاف هذه الجلسة بعينها؛ مسح الـ ref مشروط بالهوية حتى لا
+        // يمسح حدث متأخر جلسة أحدث بدأها المستخدم بعد خطأ.
+        const stopThis = () => {
+          try {
+            rec.stop();
+          } catch {
+            // جلسة منتهية أصلاً: لا شيء يُوقف.
+          }
+        };
+        const clearStop = () => {
+          if (voiceStopRef.current === stopThis) voiceStopRef.current = null;
+        };
         rec.onresult = (e) => {
+          if (!mountedRef.current) return;
           awaitingStaleEnd = false;
           const text = e.results?.[0]?.[0]?.transcript?.trim();
           if (text) {
@@ -56,6 +84,8 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
           }
         };
         rec.onerror = (e) => {
+          // خطأ بعد المغادرة (ومنها رفض اللغة) لا يعيد البدء بالبديل.
+          if (!mountedRef.current) return;
           awaitingStaleEnd = false;
           setListening(false);
           if (e.error === "not-allowed") setVoiceMsg("لم تسمح بالميكروفون — فعّل الإذن من إعدادات المتصفح");
@@ -71,6 +101,7 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
               setVoiceMsg("جارٍ الاستماع… تحدث الآن");
               return;
             } catch {
+              clearStop();
               setVoiceMsg("البحث الصوتي غير مدعوم بهذه اللغة في هذا المتصفح — اكتب البحث");
             }
           } else if (e.error === "language-not-supported") {
@@ -79,32 +110,50 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
           } else setVoiceMsg("تعذّر البحث الصوتي — حاول مجدداً أو اكتب البحث");
         };
         rec.onend = () => {
+          if (!mountedRef.current) return;
           if (awaitingStaleEnd) {
             awaitingStaleEnd = false;
             return;
           }
+          clearStop();
           setListening(false);
         };
+        voiceStopRef.current = stopThis;
         setListening(true);
         setVoiceMsg("جارٍ الاستماع… تحدث الآن");
         rec.start();
         return;
       } catch {
+        voiceStopRef.current = null;
         setListening(false);
         // نسقط إلى مسار Capacitor أدناه.
       }
     }
     // 2) إضافة Capacitor الأصلية (في تطبيق أندرويد).
+    let stopThis: (() => void) | null = null;
     try {
       const mod = await import("@capacitor-community/speech-recognition");
+      // غادر المستخدم أثناء الاستيراد/فحص التوفر/الإذن: لا يبدأ
+      // الاستماع أصلاً، فلا جلسة يوقفها التنظيف الذي مرّ قبلها.
+      if (!mountedRef.current) return;
       const { available } = await mod.SpeechRecognition.available();
+      if (!mountedRef.current) return;
       if (!available) throw new Error("unavailable");
       let perm = await mod.SpeechRecognition.checkPermissions();
+      if (!mountedRef.current) return;
       if (perm.speechRecognition !== "granted") perm = await mod.SpeechRecognition.requestPermissions();
+      if (!mountedRef.current) return;
       if (perm.speechRecognition !== "granted") {
         setVoiceMsg("لم تسمح بالميكروفون — فعّله من إعدادات التطبيق");
         return;
       }
+      // تُسجَّل دالة الإيقاف قبل start المعلّق بلا انتظار بينهما،
+      // فمغادرة الشاشة أثناء الاستماع توقفه. stop قد يرفض على
+      // أندرويد إن رمى الإيقاف — خطؤه يُبتلع، لا رسالة لمغادر.
+      stopThis = () => {
+        void mod.SpeechRecognition.stop().catch(() => {});
+      };
+      voiceStopRef.current = stopThis;
       setListening(true);
       setVoiceMsg("جارٍ الاستماع… تحدث الآن");
       const { matches } = await mod.SpeechRecognition.start({
@@ -114,6 +163,9 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
         partialResults: false,
         popup: true,
       });
+      if (voiceStopRef.current === stopThis) voiceStopRef.current = null;
+      // نتيجة وصلت بعد المغادرة/الإيقاف: تُتجاهل بصمت.
+      if (!mountedRef.current) return;
       setListening(false);
       const text = matches?.[0]?.trim();
       if (text) {
@@ -123,6 +175,10 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
         setVoiceMsg("لم أسمع شيئاً واضحاً — حاول مجدداً أو اكتب البحث");
       }
     } catch {
+      if (stopThis && voiceStopRef.current === stopThis) voiceStopRef.current = null;
+      // الإيقاف عند المغادرة قد يجعل start المعلّق يرفض: صمت،
+      // لا رسالة خطأ ولا حالة على مكوّن غادر.
+      if (!mountedRef.current) return;
       setListening(false);
       setVoiceMsg("البحث الصوتي غير مدعوم في هذا المتصفح — اكتب البحث");
     }

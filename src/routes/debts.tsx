@@ -189,10 +189,16 @@ function DebtsLedger({ shop, userId }: { shop: Shop; userId: string }) {
   const debtorCount = doc.customers.filter((c) => customerOutstanding(doc, c.id) > 0).length;
   const weekPaid = weekPaymentsTotal(doc);
 
-  function apply(next: DebtsDoc, okMsg: string) {
-    persistDebts(next, scope);
+  function apply(next: DebtsDoc, okMsg: string): boolean {
+    // فشل الكتابة (تخزين ممتلئ) لا يكذب «تم»: تبقى الحالة السابقة
+    // كما هي على الشاشة وفي التخزين، وخطأ صريح (كونان 2026-12-17).
+    if (!persistDebts(next, scope)) {
+      toast.error("تعذّر الحفظ — تخزين الجهاز ممتلئ أو محظور، لم يتغيّر شيء");
+      return false;
+    }
     setDoc(next);
     toast.success(okMsg);
+    return true;
   }
 
   function cycleSort() {
@@ -220,8 +226,7 @@ function DebtsLedger({ shop, userId }: { shop: Shop; userId: string }) {
         toast.error("لا يمكن أرشفة هذا الزبون");
         return;
       }
-      apply(next, "تمت أرشفة الزبون");
-      setSelectedPhone(null);
+      if (apply(next, "تمت أرشفة الزبون")) setSelectedPhone(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "تعذّرت الأرشفة");
     }
@@ -292,7 +297,7 @@ function DebtsLedger({ shop, userId }: { shop: Shop; userId: string }) {
 
   function confirmRestore() {
     if (!pendingRestore) return;
-    apply(pendingRestore, "تمت استعادة النسخة الاحتياطية");
+    if (!apply(pendingRestore, "تمت استعادة النسخة الاحتياطية")) return;
     setPendingRestore(null);
     setSelectedPhone(null);
     setSheet(null);

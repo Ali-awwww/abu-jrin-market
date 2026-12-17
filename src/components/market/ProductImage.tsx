@@ -7,8 +7,10 @@ import { isDataSaver } from "@/lib/local";
 export function ProductImage({
   src, alt, className,
 }: { src?: string | null | undefined; className?: string; alt: string }) {
-  const [showAnyway, setShowAnyway] = useState(false);
-  const dataSaver = isDataSaver() && !showAnyway;
+  // الإذن مربوط بمصدر الصورة نفسه (كونان 2026-12-17): عرض صورة
+  // منتج لا يسري على المنتج التالي عند إعادة استعمال المكوّن.
+  const [shownSrc, setShownSrc] = useState<string | null>(null);
+  const dataSaver = isDataSaver() && shownSrc !== src;
   if (!src) {
     return (
       <div className={`flex items-center justify-center bg-secondary text-4xl ${className ?? ""}`}>🧺</div>
@@ -23,7 +25,7 @@ export function ProductImage({
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          setShowAnyway(true);
+          setShownSrc(src ?? null);
         }}
         className={`flex flex-col items-center justify-center gap-1 border border-dashed border-input bg-secondary text-center text-sm font-bold text-muted-foreground ${className ?? ""}`}
       >

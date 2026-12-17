@@ -25,7 +25,7 @@ export const Route = createFileRoute("/account")({
 
 
 function Account() {
-  const { user, loading, isAdmin } = useAuth();
+  const { user, loading, isAdmin, rolesError, retryRoles } = useAuth();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [phone, setPhone] = useState("");
   const [name, setName] = useState("");
@@ -50,6 +50,12 @@ function Account() {
         <SettingsSection />
         {isAdmin && (
           <Button asChild size="xl" variant="accent" className="w-full"><Link to="/admin">✅ الموافقة على الدكاكين</Link></Button>
+        )}
+        {rolesError && (
+          <div className="space-y-2 rounded-2xl border border-border bg-card p-4 text-center text-lg shadow-soft">
+            <p>تعذّر التحقق من صلاحيات حسابك الآن.</p>
+            <Button size="xl" variant="secondary" className="w-full" onClick={() => void retryRoles()}>إعادة المحاولة</Button>
+          </div>
         )}
         <UpdateSection />
         <Button size="xl" variant="outline" className="w-full" onClick={() => { clearLegacyDebtsOnLogout(); void supabase.auth.signOut(); }}>تسجيل الخروج</Button>
