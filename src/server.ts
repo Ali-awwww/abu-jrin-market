@@ -9,11 +9,25 @@ type ServerEntry = {
 
 let serverEntryPromise: Promise<ServerEntry> | undefined;
 
-async function getServerEntry(): Promise<ServerEntry> {
+type ServerEntryModule = { default?: ServerEntry } | ServerEntry;
+type ServerEntryImporter = () => Promise<ServerEntryModule>;
+
+const importServerEntry: ServerEntryImporter = () =>
+  import("@tanstack/react-start/server-entry") as Promise<ServerEntryModule>;
+
+export async function getServerEntry(
+  importEntry: ServerEntryImporter = importServerEntry,
+): Promise<ServerEntry> {
   if (!serverEntryPromise) {
-    serverEntryPromise = import("@tanstack/react-start/server-entry").then(
-      (m) => (m.default ?? m) as ServerEntry,
-    );
+    const promise = importEntry()
+      .then((m) => ((m as { default?: ServerEntry }).default ?? m) as ServerEntry)
+      .catch((error) => {
+        // فشل عابر في الاستيراد لا يُخزَّن طوال عمر الـisolate:
+        // صفّر الوعد حتى يعيد الطلب التالي الاستيراد من جديد.
+        if (serverEntryPromise === promise) serverEntryPromise = undefined;
+        throw error;
+      });
+    serverEntryPromise = promise;
   }
   return serverEntryPromise;
 }

@@ -69,13 +69,13 @@ describe("fetchOffers search", () => {
       const value = term.split(".ilike.")[1];
       expect(value).not.toContain(",");
     }
-    expect(filter).toContain("بطاطا  بصل");
+    expect(filter).toContain("بطاطا بصل");
   });
 
   it("replaces open and close parens in the query with a space", async () => {
     await fetchOffers({ q: "بطاطا (طازجة)" });
     expect(chain.or).toHaveBeenCalledWith(
-      "name.ilike.%بطاطا  طازجة %,description.ilike.%بطاطا  طازجة %,shop.name.ilike.%بطاطا  طازجة %",
+      "name.ilike.%بطاطا طازجة%,description.ilike.%بطاطا طازجة%,shop.name.ilike.%بطاطا طازجة%",
     );
   });
 
@@ -89,7 +89,7 @@ describe("fetchOffers search", () => {
   it("still escapes % and _ when the query also contains a comma", async () => {
     await fetchOffers({ q: "100%, خصم_خاص" });
     expect(chain.or).toHaveBeenCalledWith(
-      "name.ilike.%100\\%  خصم\\_خاص%,description.ilike.%100\\%  خصم\\_خاص%,shop.name.ilike.%100\\%  خصم\\_خاص%",
+      "name.ilike.%100\\% خصم\\_خاص%,description.ilike.%100\\% خصم\\_خاص%,shop.name.ilike.%100\\% خصم\\_خاص%",
     );
   });
 
@@ -98,6 +98,10 @@ describe("fetchOffers search", () => {
     expect(chain.or).not.toHaveBeenCalled();
     expect(chain.ilike).not.toHaveBeenCalled();
     await fetchOffers({ q: "   " });
+    expect(chain.or).not.toHaveBeenCalled();
+    // بحث يفرغ بعد التنظيف (فاصلة ASCII وحدها) لا يستدعي .or() أصلاً
+    // (عيب كونان 2026-12-17 23:21Z).
+    await fetchOffers({ q: "," });
     expect(chain.or).not.toHaveBeenCalled();
   });
 

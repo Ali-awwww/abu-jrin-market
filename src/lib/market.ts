@@ -311,10 +311,13 @@ export function sameNameOffers(offers: Offer[], name: string, unit?: string): Of
     .filter((o) => normalizeProductName(o.name) === n && (unit === undefined || o.unit === unit))
     .sort((a, b) => a.price_syp - b.price_syp);
 }
-/** v1.5.19 (كونان): أرخص كل (اسم مطبَّع + وحدة) — لا مقارنة عبر الوحدات. */
+/** v1.5.19 (كونان): أرخص كل (اسم مطبَّع + وحدة) — لا مقارنة عبر الوحدات.
+ * v1.5.26 (كونان): المغلق مؤقتاً يُستثنى كالنافد وكما في nearestId —
+ * شارة «الأرخص» على منتج لا يمكن حجزه تخفي أرخص دكان مفتوح تالٍ. */
 export function cheapestIds(offers: Offer[]): Set<string> {
   const groups = new Map<string, Offer>();
-  for (const o of offers.filter(isProductAvailable)) {
+  for (const o of offers) {
+    if (!isProductAvailable(o) || isShopTemporarilyClosed(o.shop)) continue;
     const key = normalizeProductName(o.name) + "\u0000" + o.unit;
     const cur = groups.get(key);
     if (!cur || o.price_syp < cur.price_syp) groups.set(key, o);
@@ -345,7 +348,9 @@ export function cheapestToday(offers: Offer[]): Offer[] {
   const best = new Map<string, Offer>();
   for (const o of offers) {
     // (79) النافد — بالمبدّل أو بالكمية — لا يظهر «الأرخص اليوم».
-    if (!isProductAvailable(o)) continue;
+    // v1.5.26 (كونان): والمغلق مؤقتاً كذلك — لا يمكن حجزه، ويخفي
+    // أرخص دكان مفتوح تالٍ (كما في nearestId وcheapestIds).
+    if (!isProductAvailable(o) || isShopTemporarilyClosed(o.shop)) continue;
     const key = `${normalizeProductName(o.name)}\u0000${(o.unit ?? "").trim()}`;
     const cur = best.get(key);
     if (!cur || o.price_syp < cur.price_syp) best.set(key, o);
@@ -799,8 +804,11 @@ export function searchOrFilter(q: string): string {
   // السابق كان يعيد %...% كمطابق شامل (%%) وهو سلوك مضلل إن شدّدت
   // دلالات البحث يوماً؛ والمستدعي (fetchOffers) يتخطى .or() أصلاً
   // عند فراغ الاستعلام، فهذه السلسلة الفارغة حارس إضافي.
-  const cleaned = q.trim().replace(/[,()]/g, " ");
-  if (!cleaned.trim()) return "";
+  // القصّ ودمج المسافات بعد الاستبدال: «(بطاطا)» تصير «بطاطا» لا
+  // « بطاطا »، وإلا طلب النمط مسافة قبل الاسم وبعده فلا يطابق الاسم
+  // الدقيق (عيب كونان 2026-12-17 23:21Z).
+  const cleaned = q.replace(/[,()]/g, " ").trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
   const pattern = `%${escapeLike(cleaned)}%`;
   return `name.ilike.${pattern},description.ilike.${pattern},shop.name.ilike.${pattern}`;
 }
@@ -1017,8 +1025,11 @@ export async function fetchOffersPage(filter: {
   let query = supabase.from("products").select("*, shop:shops!inner(*)").eq("visible", true);
   // البحث يطابق اسم المنتج أو وصفه أو اسم الدكان،
   // ومحارف LIKE الخاصة في العبارة مهرّبة فلا تعمل كبدائل.
-  // استعلام فارغ = قائمة عادية بلا فلتر نصي (searchOrFilter("") فارغة).
-  if (filter.q?.trim()) query = query.or(searchOrFilter(filter.q));
+  // استعلام فارغ = قائمة عادية بلا فلتر نصي. وبحث يفرغ بعد التنظيف
+  // (فاصلة ASCII وحدها مثلاً) لا يُمرَّر إلى .or() أصلاً — سلسلة فارغة
+  // هناك مرشّح بلا معنى (عيب كونان 2026-12-17 23:21Z).
+  const orFilter = filter.q ? searchOrFilter(filter.q) : "";
+  if (orFilter) query = query.or(orFilter);
   if (filter.category) query = query.eq("category", filter.category);
   if (filter.limit) {
     const offset = filter.offset ?? 0;
