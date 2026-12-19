@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Phone, MessageCircle, Navigation } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,17 @@ export function ShopPage() {
   const [showReport, setShowReport] = useState(false);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
   const [reported, setReported] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
+  const reportBusyRef = useRef(false);
+  // حالة الدكان لا تنتقل لدكان آخر عند إعادة استعمال المكوّن.
+  useEffect(() => {
+    setFollowing(isFollowingShop(shopId));
+    setFavShop(isFavoriteShop(shopId));
+    setOpenAlert(wantsOpenAlert(shopId));
+    setShowReport(false);
+    setReportReason(REPORT_REASONS[0]);
+    setReported(false);
+  }, [shopId]);
   const s = shop.data;
   if (shop.isLoading) return <p className="p-6 text-center text-xl text-muted-foreground">جارِ التحميل...</p>;
   // fetchShop ترمي عند فشل الشبكة/الخادم ولا ترجع null إلا لدكان غير
@@ -56,23 +67,31 @@ export function ShopPage() {
   const tempClosed = isShopTemporarilyClosed(s);
 
   async function sendShopReport() {
+    if (reportBusyRef.current) return;
     if (!user) {
       toast.error("البلاغ من حساب مسجّل فقط — سجّل الدخول أولاً");
       return;
     }
-    const { error } = await supabase.from("market_reports").insert({
-      product_id: null,
-      shop_id: s!.id,
-      reporter_id: user.id,
-      reason: reportReason,
-    });
-    if (error) {
-      toast.error("تعذّر إرسال البلاغ — حاول مجدداً");
-      return;
+    reportBusyRef.current = true;
+    setReportBusy(true);
+    try {
+      const { error } = await supabase.from("market_reports").insert({
+        product_id: null,
+        shop_id: s!.id,
+        reporter_id: user.id,
+        reason: reportReason,
+      });
+      if (error) {
+        toast.error("تعذّر إرسال البلاغ — حاول مجدداً");
+        return;
+      }
+      setReported(true);
+      setShowReport(false);
+      toast.success("وصل بلاغك إلى الإدارة — قيد المراجعة");
+    } finally {
+      reportBusyRef.current = false;
+      setReportBusy(false);
     }
-    setReported(true);
-    setShowReport(false);
-    toast.success("وصل بلاغك إلى الإدارة — قيد المراجعة");
   }
 
   return (
@@ -84,7 +103,7 @@ export function ShopPage() {
         <h1 className="text-2xl font-extrabold">🏪 {s.name} <DemoBadge show={s.is_demo} /></h1>
         <p className="text-lg">👤 {s.owner_name}</p>
         <p className="text-lg text-muted-foreground">📍 {s.address}</p>
-        <p className="text-lg" dir="ltr" style={{ textAlign: "right" }}>📞 {s.phone}</p>
+        {!tempClosed && <p className="text-lg" dir="ltr" style={{ textAlign: "right" }}>📞 {s.phone}</p>}
         <p className="text-lg">🕒 الدوام: <span dir="ltr">{hoursLabel(s)}</span></p>
         <OpenBadge shop={s} />
         {tempClosed ? (
@@ -191,7 +210,7 @@ export function ShopPage() {
           <select className="w-full rounded-xl border border-input bg-background px-3 py-3 text-lg" value={reportReason} onChange={(e) => setReportReason(e.target.value)}>
             {REPORT_REASONS.map((r) => <option key={r}>{r}</option>)}
           </select>
-          <Button size="xl" className="w-full" onClick={sendShopReport}>إرسال البلاغ</Button>
+          <Button size="xl" className="w-full" disabled={reportBusy} onClick={sendShopReport}>{reportBusy ? "جارٍ الإرسال..." : "إرسال البلاغ"}</Button>
         </section>
       )}
       {reported && <p className="text-center text-base text-muted-foreground">✓ وصل بلاغك إلى الإدارة — قيد المراجعة</p>}

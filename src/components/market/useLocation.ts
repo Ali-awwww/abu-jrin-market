@@ -42,19 +42,28 @@ export function useBuyerLocation(): BuyerLocation {
         setLocated(true);
         setLocating(false);
       },
-      () => {
+      (err) => {
         setLocating(false);
-        // إعادة طلب فاشلة بعد نجاح: يبقى آخر موضع محدَّد فعلاً هو المستعمل،
-        // فالرسالة تقول ذلك صراحة ولا تدّعي مركز القرية (كونان 2026-12-16).
-        setLocationError(
-          located
-            ? "تعذّر تحديث موقعك — تُعرض المسافات من آخر موقع محدَّد لك."
-            : "لم يُسمح بالموقع — تُعرض المسافات من مركز القرية.",
-        );
+        setLocationError(locationErrorMessage(err.code, located));
       },
       { timeout: 8000 },
     );
   }, [located]);
 
   return { pos, located, locating, locationError, requestLocation };
+}
+
+/**
+ * رسالة خطأ الموقع حسب error.code (كونان): المهلة/التعذر ليست رفض
+ * إذن — «لم يُسمح بالموقع» تُقال عند PERMISSION_DENIED (1) فقط.
+ * إعادة طلب فاشلة بعد نجاح: يبقى آخر موضع محدَّد هو المستعمل
+ * وتقول الرسالة ذلك صراحة ولا تدّعي مركز القرية (كونان 2026-12-16).
+ */
+export function locationErrorMessage(code: number, located: boolean): string {
+  const fallback = located
+    ? "تُعرض المسافات من آخر موقع محدَّد لك."
+    : "تُعرض المسافات من مركز القرية.";
+  if (code === 1) return `لم يُسمح بالموقع — ${fallback}`;
+  if (code === 3) return `انتهت مهلة تحديد الموقع — ${fallback} حاول مجدداً.`;
+  return `تعذّر تحديد موقعك الآن — ${fallback} حاول مجدداً.`;
 }

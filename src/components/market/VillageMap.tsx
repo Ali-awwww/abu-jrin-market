@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { VILLAGE_BOUNDS, VILLAGE_CENTER, type Shop, isShopOpen, isShopTemporarilyClosed, tempClosedLabel, directionsLink, escapeHtml } from "@/lib/market";
+import { VILLAGE_BOUNDS, VILLAGE_CENTER, type Shop, isShopOpen, isShopTemporarilyClosed, tempClosedDetail, directionsLink, escapeHtml } from "@/lib/market";
 
 type Props = {
   shops?: Shop[];
@@ -155,7 +155,10 @@ export default function VillageMap({ shops = [], height = 260, picked, onPick }:
       // كـOpenBadge تماماً — الدبوس والنافذة معاً.
       const tempClosed = isShopTemporarilyClosed(s);
       const open = isShopOpen(s) && !tempClosed;
-      const status = tempClosed ? `⏸️ مغلق مؤقتاً — ${tempClosedLabel(s)}` : open ? "مفتوح الآن" : "مغلق الآن";
+      const detail = tempClosed ? tempClosedDetail(s) : "";
+      const status = tempClosed
+        ? `⏸️ مغلق مؤقتاً${detail ? ` — ${detail}` : ""}`
+        : open ? "مفتوح الآن" : "مغلق الآن";
       L.marker([s.lat, s.lng], { icon: pin(s.name, open) })
         .bindPopup(
           `<div dir="rtl" style="text-align:right;font-size:14px;line-height:1.7"><b style="font-size:15px">${escapeHtml(s.name)}</b><br/>${escapeHtml(s.address)}<br/><span style="color:${open ? "#15803d" : "#78716c"};font-weight:700">${escapeHtml(status)}</span><br/><a href="${directionsLink(s)}" target="_blank" rel="noopener">الاتجاهات في خرائط جوجل</a></div>`,

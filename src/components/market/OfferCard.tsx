@@ -53,7 +53,7 @@ export function OfferCard({
         </button>
       </div>
       <div className="flex gap-3">
-        <ProductImage src={offer.photoSrc} alt={offer.name} className="size-24 shrink-0 rounded-xl object-cover" />
+        <ProductImage src={offer.photoSrc} photoPath={offer.photo_url} alt={offer.name} className="size-24 shrink-0 rounded-xl object-cover" />
         <div className="min-w-0 flex-1">
           <h3 className="text-xl font-bold"><Link to="/product/$productId" params={{ productId: offer.id }} className="underline-offset-4 hover:underline">{offer.name}</Link></h3>
           {offer.description ? <p className="text-base text-muted-foreground">{offer.description}</p> : null}
@@ -86,7 +86,11 @@ export function OfferCard({
         <p className="flex items-center gap-1 text-base text-muted-foreground">
           <MapPin className="size-4" /> {s.address} {distance != null && `· ${formatDistance(distance)}`}
         </p>
-        <p className="text-base text-muted-foreground" dir="ltr" style={{ textAlign: "right" }}>📞 {s.phone}</p>
+        {/* الرقم نفسه يُخفى عند الانتهاء/النفاد/الإغلاق المؤقت (كونان):
+            إخفاء الأزرار مع بقاء الرقم ظاهراً يتيح الاتصال اليدوي. */}
+        {!expired && !out && !tempClosed && (
+          <p className="text-base text-muted-foreground" dir="ltr" style={{ textAlign: "right" }}>📞 {s.phone}</p>
+        )}
         <OpenBadge shop={s} />
       </div>
       {expired ? (

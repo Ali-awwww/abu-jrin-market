@@ -72,7 +72,16 @@ function Admin() {
   return (
     <main className="space-y-4 px-4 pt-6">
       <h1 className="text-2xl font-extrabold">✅ دكاكين بانتظار الموافقة</h1>
-      {pending.data?.length === 0 && <p className="text-xl text-muted-foreground">لا يوجد دكاكين جديدة.</p>}
+      {/* حالة تحميل وخطأ لقائمة المعلّقة (كونان): فشل الشبكة كان
+          يظهر عنواناً فقط لا يُميَّز من التحميل ولا الفراغ. */}
+      {pending.isLoading && <p className="text-xl text-muted-foreground">جارِ تحميل الدكاكين المعلّقة...</p>}
+      {pending.isError && !pending.data && (
+        <div className="space-y-2">
+          <p className="text-xl text-destructive">تعذّر تحميل الدكاكين المعلّقة — قد يكون انقطاعاً مؤقتاً أو عطلاً في الخادم.</p>
+          <Button size="xl" disabled={pending.isFetching} onClick={() => void pending.refetch()}>إعادة المحاولة</Button>
+        </div>
+      )}
+      {pending.isSuccess && pending.data?.length === 0 && <p className="text-xl text-muted-foreground">لا يوجد دكاكين جديدة.</p>}
       {pending.data?.map((s) => (
         <div key={s.id} className="space-y-1 rounded-2xl border border-border bg-card p-4 text-lg shadow-soft">
           <p className="text-xl font-bold">🏪 {s.name}</p>
@@ -85,8 +94,9 @@ function Admin() {
       <section className="space-y-2">
         <h2 className="text-2xl font-extrabold">⚠️ بلاغات أهل القرية</h2>
         <p className="text-base text-muted-foreground">بلاغ واحد يصل فعلاً يكفي — راجعه واتخذ إجراءً؛ لا إخفاء تلقائي لأي منتج أو دكان.</p>
+        {reports.isLoading && <p className="text-muted-foreground">جارِ تحميل البلاغات...</p>}
         {reports.isError && <p className="text-destructive">تعذّر تحميل البلاغات</p>}
-        {reports.data?.length === 0 && <p className="text-xl text-muted-foreground">لا بلاغات معلّقة.</p>}
+        {reports.isSuccess && reports.data?.length === 0 && <p className="text-xl text-muted-foreground">لا بلاغات معلّقة.</p>}
         {reports.data?.map((r) => (
           <div key={r.id} className="space-y-1 rounded-2xl border border-border bg-card p-4 text-lg shadow-soft">
             <p className="text-xl font-bold">{r.reason}</p>

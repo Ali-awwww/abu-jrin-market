@@ -74,8 +74,9 @@ describe("fetchOffers search", () => {
 
   it("replaces open and close parens in the query with a space", async () => {
     await fetchOffers({ q: "بطاطا (طازجة)" });
+    // القوسان يصيران مسافة، وتُضاف صيغة التاء المربوطة/الهاء (v1.5.27).
     expect(chain.or).toHaveBeenCalledWith(
-      "name.ilike.%بطاطا طازجة%,description.ilike.%بطاطا طازجة%,shop.name.ilike.%بطاطا طازجة%",
+      "name.ilike.%بطاطا طازجة%,description.ilike.%بطاطا طازجة%,shop.name.ilike.%بطاطا طازجة%,name.ilike.%بطاطا طازجه%,description.ilike.%بطاطا طازجه%,shop.name.ilike.%بطاطا طازجه%",
     );
   });
 

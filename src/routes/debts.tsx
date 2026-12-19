@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useMyShop } from "@/lib/shop-owner";
 import { loadDebts, persistDebts } from "@/lib/local";
 import { debtReminderLink, formatSyp, intlPhone, type Shop } from "@/lib/market";
-import { fieldCls } from "@/lib/ui";
+import { fieldCls, copyTextToClipboard } from "@/lib/ui";
 import { RegisterShop, ShopLoadError } from "@/routes/my-shop";
 import {
   INVALID_BACKUP_MESSAGE,
@@ -1112,12 +1112,10 @@ function StatementSheet({ open, doc, group, shopName, onClose }: {
   );
   const waLink = `https://wa.me/${intlPhone(group.phone)}?text=${encodeURIComponent(statement)}`;
   async function copyStatement() {
-    try {
-      await navigator.clipboard?.writeText(statement);
-      toast.success("تم نسخ الكشف");
-    } catch {
-      toast.error("تعذّر نسخ الكشف");
-    }
+    // نجاح النسخ لا يُعلن إلا إن نُسخ فعلاً (كونان).
+    const ok = await copyTextToClipboard(statement);
+    if (ok) toast.success("تم نسخ الكشف");
+    else toast.error("تعذّر نسخ الكشف — انسخه يدوياً من النص أعلاه");
   }
   return (
     <BottomSheet open={open} title="كشف حساب" onClose={onClose}>

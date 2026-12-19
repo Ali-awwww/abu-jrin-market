@@ -12,7 +12,7 @@ import { NearestButton } from "@/components/market/NearestButton";
 import { useComfortableView } from "@/components/market/useComfortableView";
 import { useAuth } from "@/lib/auth";
 import {
-  CATEGORIES, cacheAgeLabel, cheapestToday, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, hasUsdPrice, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, shopDistance, sortOffers, type Offer,
+  CATEGORIES, cacheAgeLabel, cheapestToday, fetchOffers, fetchShops, formatDistance, formatSyp, formatUsd, hasUsdPrice, inviteNeighbourLink, isShopOpen, isShopTemporarilyClosed, loadOffersCache, loadShopsCache, newestOffers, shopDistance, type Offer,
 } from "@/lib/market";
 import { checkFollowedShopNewProducts, checkReopenedShops, loadFavorites } from "@/lib/local";
 
@@ -40,7 +40,7 @@ function OfferMiniCard({ o }: { o: Offer }) {
       params={{ productId: o.id }}
       className="w-40 shrink-0 rounded-2xl border-2 border-accent bg-card p-3 shadow-soft"
     >
-      <ProductImage src={(o as Offer & { photoSrc?: string | null }).photoSrc} alt={o.name} className="h-24 w-full rounded-xl object-cover" />
+      <ProductImage src={(o as Offer & { photoSrc?: string | null }).photoSrc} photoPath={o.photo_url} alt={o.name} className="h-24 w-full rounded-xl object-cover" />
       <p className="text-xl font-bold">{o.name}</p>
       {/* (181/183 — v1.5.13): كل سعر وحدة nowrap مستقلة؛ وبلا دولار تُلحَق
           الوحدة بالليرة فلا تضيع، وبلا فاصل معلّق. */}
@@ -81,7 +81,7 @@ export function Home() {
     (a, b) => (shopDistance(a, pos) ?? 999) - (shopDistance(b, pos) ?? 999),
   );
   const cheapest = cheapestToday(shownOffers);
-  const newest = sortOffers(shownOffers, "newest", pos).slice(0, 6);
+  const newest = newestOffers(shownOffers);
   const favCount = loadFavorites().products.length + loadFavorites().shops.length;
 
   // تنبيهات هادئة عند فتح التطبيق: منتج جديد في دكان يُتابعه (99)

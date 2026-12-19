@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { OfferCard } from "@/components/market/OfferCard";
 import { PhotoReminder } from "@/components/market/PhotoReminder";
@@ -47,6 +47,19 @@ export function ProductPage() {
   const [reported, setReported] = useState(false);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
   const [showReport, setShowReport] = useState(false);
+  // حارس إرسال البلاغ (كونان): نقرتان كانتا تطلقان إدخالين فيظهر
+  // خطأ التكرار فوق نجاح الأول.
+  const [reportBusy, setReportBusy] = useState(false);
+  const reportBusyRef = useRef(false);
+  // حالة البلاغ لا تنتقل بين منتجين (كونان): التنقل عبر مقارنة
+  // الأسعار يعيد استعمال المكوّن فيبقى «وصل بلاغك» على الثاني.
+  useEffect(() => {
+    setReported(false);
+    setShowReport(false);
+    setReportReason(REPORT_REASONS[0]);
+    setQty("2");
+    setPickup(PICKUP_TIME_OPTIONS[0]);
+  }, [productId]);
 
   const o = q.data;
   // مشاهدة المنتج (111): مرة واحدة لكل منتج في الجلسة.
@@ -120,25 +133,33 @@ export function ProductPage() {
   }
 
   async function sendReport() {
+    if (reportBusyRef.current) return;
     if (!user) {
       toast.error("البلاغ من حساب مسجّل فقط — سجّل الدخول أولاً");
       return;
     }
     const p = o;
     if (!p) return;
-    const { error } = await supabase.from("market_reports").insert({
-      product_id: p.id,
-      shop_id: p.shop_id,
-      reporter_id: user.id,
-      reason: reportReason,
-    });
-    if (error) {
-      toast.error("تعذّر إرسال البلاغ — حاول مجدداً");
-      return;
+    reportBusyRef.current = true;
+    setReportBusy(true);
+    try {
+      const { error } = await supabase.from("market_reports").insert({
+        product_id: p.id,
+        shop_id: p.shop_id,
+        reporter_id: user.id,
+        reason: reportReason,
+      });
+      if (error) {
+        toast.error("تعذّر إرسال البلاغ — حاول مجدداً");
+        return;
+      }
+      setReported(true);
+      setShowReport(false);
+      toast.success("وصل بلاغك إلى الإدارة — قيد المراجعة");
+    } finally {
+      reportBusyRef.current = false;
+      setReportBusy(false);
     }
-    setReported(true);
-    setShowReport(false);
-    toast.success("وصل بلاغك إلى الإدارة — قيد المراجعة");
   }
 
   async function book() {
@@ -208,7 +229,7 @@ export function ProductPage() {
 
   return (
     <main className="space-y-4 px-4 pt-4">
-      <ProductImage src={o.photoSrc} alt={o.name} className="h-56 w-full rounded-2xl object-cover" />
+      <ProductImage key={o.id} src={o.photoSrc} photoPath={o.photo_url} alt={o.name} className="h-56 w-full rounded-2xl object-cover" />
       <p className="text-base text-muted-foreground">القسم: {o.category}</p>
       {categoryDescription(o.category) ? <p className="text-base text-muted-foreground">{categoryDescription(o.category)}</p> : null}
       {o.description ? <p className="text-lg">{o.description}</p> : null}
@@ -244,10 +265,10 @@ export function ProductPage() {
         )}
       </p>
       {isOwner && (
-        <PhotoReminder productId={o.id} updatedAt={o.updated_at} hasPhoto={!!o.photo_url} onUpdateNow={() => navigate({ to: "/my-shop" })} />
+        <PhotoReminder key={o.id} productId={o.id} updatedAt={o.updated_at} hasPhoto={!!o.photo_url} onUpdateNow={() => navigate({ to: "/my-shop" })} />
       )}
       <NearestButton location={location} />
-      <OfferCard offer={o} distance={shopDistance(o.shop, pos)} />
+      <OfferCard key={o.id} offer={o} distance={shopDistance(o.shop, pos)} />
 
       {/* الحجز للاستلام (81): كمية + وقت استلام، ثم رسالة واتساب جاهزة. */}
       {!tempClosed && !out && !expired && (
@@ -313,7 +334,7 @@ export function ProductPage() {
           <select className="w-full rounded-xl border border-input bg-background px-3 py-3 text-lg" value={reportReason} onChange={(e) => setReportReason(e.target.value)}>
             {REPORT_REASONS.map((r) => <option key={r}>{r}</option>)}
           </select>
-          <Button size="xl" className="w-full" onClick={sendReport}>إرسال البلاغ</Button>
+          <Button size="xl" className="w-full" disabled={reportBusy} onClick={sendReport}>{reportBusy ? "جارٍ الإرسال..." : "إرسال البلاغ"}</Button>
         </section>
       )}
       {reported && <p className="text-center text-base text-muted-foreground">✓ وصل بلاغك إلى الإدارة — قيد المراجعة</p>}

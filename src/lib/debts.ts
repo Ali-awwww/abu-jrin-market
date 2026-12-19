@@ -3,7 +3,7 @@
 // أي خادم أبداً (انظر local.ts). المبالغ بالليرة الجديدة، أعداد صحيحة
 // أكبر من صفر، بلا كسور أبداً.
 
-import { formatSyp, intlPhone, parseStrictDateYYYYMMDD } from "./market";
+import { formatSyp, intlPhone, normalizeArabicSearch, parseStrictDateYYYYMMDD } from "./market";
 
 /** 100 ليرة قديمة = 1 ليرة جديدة (المرسوم 293 لعام 2025). */
 export const OLD_LIRA_PER_NEW = 100;
@@ -756,9 +756,11 @@ export function filterCustomers(customers: DebtCustomer[], query: string): DebtC
   if (!q) return customers;
   // م3: الرقم المشرقي في البحث يُطبَّع قبل المطابقة.
   const digits = normalizeNumericInput(q).replace(/\D/g, "");
+  // تطبيع عربي (كونان): «ابراهيم» يجد «إبراهيم» و«فاطمه» تجد «فاطمة».
+  const nq = normalizeArabicSearch(q);
   return customers.filter(
     (c) =>
-      c.name.includes(q) ||
+      normalizeArabicSearch(c.name).includes(nq) ||
       (digits !== "" && (c.phone.includes(digits) || c.phone.includes(intlPhone(digits)))),
   );
 }

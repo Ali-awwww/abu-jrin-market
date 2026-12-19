@@ -16,7 +16,10 @@ const isExpired = (o: Offer) =>
 const byPrice = (a: Offer, b: Offer) =>
   a.price_syp - b.price_syp || String(a.id).localeCompare(String(b.id));
 
-vi.mock("@/lib/market", () => ({
+vi.mock("@/lib/market", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/market")>();
+  return {
+  ...actual,
   // العقد القديم (v1.5.21): بحث بأطول كلمة + سقف في الجلب.
   fetchOffers: async (filter: { q?: string; limit?: number }) => {
     let rows = [...server.rows].sort(byPrice);
@@ -36,7 +39,8 @@ vi.mock("@/lib/market", () => ({
       .slice(filter.offset, filter.offset + filter.limit);
     return { offers: page.filter((o) => !isExpired(o)), rawCount: page.length };
   },
-}));
+};
+});
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: mockInvoke } },
 }));

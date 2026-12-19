@@ -4,14 +4,18 @@ import type { Offer } from "@/lib/market";
 // عيب كونان 2026-12-17: سؤال عام يجيب من أرخص 30 دون تنبيه أنه جزء.
 const server = vi.hoisted(() => ({ rows: [] as Offer[] }));
 const mockInvoke = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/market", () => ({
+vi.mock("@/lib/market", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/market")>();
+  return {
+  ...actual,
   fetchOffersPage: async (filter: { limit: number; offset: number }) => {
     const page = [...server.rows]
       .sort((a, b) => a.price_syp - b.price_syp)
       .slice(filter.offset, filter.offset + filter.limit);
     return { offers: page, rawCount: page.length };
   },
-}));
+};
+});
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: mockInvoke } },
 }));

@@ -97,7 +97,10 @@ export function firstNewsLine(body: string): string {
       .replace(/^[-*]\s+/, "")
       .trim();
     if (text.length === 0) continue;
-    return text.length > 90 ? `${text.slice(0, 90).trimEnd()}…` : text;
+    // قصّ على حدود نقاط الترميز لا وحدات UTF-16 (كونان): slice(0,90)
+    // كان قد ينتهي بنصف إيموجي فيظهر حرفاً مكسوراً في بطاقة التحديث.
+    const chars = [...text];
+    return chars.length > 90 ? `${chars.slice(0, 90).join("").trimEnd()}…` : text;
   }
   return "";
 }
@@ -255,6 +258,9 @@ export function shouldAutoCheck(): boolean {
   if (raw === null) return true;
   const last = Number(raw);
   if (Number.isNaN(last)) return true;
+  // طابع مستقبلي (ساعة هاتف تقدّمت ثم صُحّحت) لا يعطّل الفحص حتى
+  // يمرّ ذلك التاريخ كاملاً (كونان): يُعامل كفحص مستحق الآن.
+  if (last > Date.now()) return true;
   return Date.now() - last >= ONE_DAY_MS;
 }
 

@@ -111,6 +111,7 @@ export type Shop = {
   closed_message?: string | null;
   closed_until?: string | null;
   announcement?: string | null;
+  created_at?: string;
 };
 export type Product = {
   id: string;
@@ -201,6 +202,21 @@ export function tempClosedLabel(s: Pick<Shop, "closed_message" | "closed_until">
       : raw;
   const ret = s.closed_until ? ` — يعود ${s.closed_until.slice(0, 10)}` : "";
   return msg ? `مغلق مؤقتاً: ${msg}${ret}` : `مغلق مؤقتاً${ret}`;
+}
+
+/**
+ * تفاصيل الإغلاق المؤقت وحدها (الرسالة + العودة) بلا بادئة «مغلق
+ * مؤقتاً» — للمواضع التي تعرض الشارة نفسها بجانبها (OpenBadge، نافذة
+ * الخريطة) فلا تتكرر العبارة مرتين (كونان 2026-12-19).
+ */
+export function tempClosedDetail(s: Pick<Shop, "closed_message" | "closed_until">): string {
+  const raw = (s.closed_message ?? "").trim();
+  const msg =
+    raw.length > CLOSED_MESSAGE_MAX_LENGTH
+      ? `${raw.slice(0, CLOSED_MESSAGE_MAX_LENGTH - 1)}…`
+      : raw;
+  const ret = s.closed_until ? `يعود ${s.closed_until.slice(0, 10)}` : "";
+  return [msg, ret].filter(Boolean).join(" — ");
 }
 
 /** الحد الأقصى لطول رسالة الإغلاق المؤقت — مثل الإعلان (D5). */
@@ -302,6 +318,15 @@ export function normalizeProductName(name: string): string {
     .toLocaleLowerCase("ar");
 }
 
+/**
+ * تطبيع بحث أوسع من تطبيع اسم المنتج: فوقه ة ← ه وى ← ي، لأن الباحث
+ * يكتب بالعامية («فاطمه»، «موسي»، «اسمنت») والاسم المخزّن فصيح
+ * («فاطمة»، «موسى»، «إسمنت») — بحث حرفي كان يخفي المطابقة (كونان).
+ */
+export function normalizeArabicSearch(text: string): string {
+  return normalizeProductName(text).replace(/ة/g, "ه").replace(/ى/g, "ي");
+}
+
 /** عروض بنفس اسم المنتج (بعد التطبيع — بلا حساسية لحالة الأحرف، والسلوك العربي محفوظ)، الأرخص أولاً — أساس مقارنة السعر داخل صفحة المنتج. */
 export function sameNameOffers(offers: Offer[], name: string, unit?: string): Offer[] {
   const n = normalizeProductName(name);
@@ -356,6 +381,17 @@ export function cheapestToday(offers: Offer[]): Offer[] {
     if (!cur || o.price_syp < cur.price_syp) best.set(key, o);
   }
   return [...best.values()];
+}
+/**
+ * «وصل حديثاً» في الرئيسية: الأحدث تحديثاً من القابل للحجز فقط —
+ * النافد والمغلق مؤقتاً يُستثنيان قبل القصّ لستة، فلا يأخذان مكان
+ * منتج متوفر ولا يظهران بلا شارة (كونان 2026-12-18).
+ */
+export function newestOffers(offers: Offer[], limit = 6): Offer[] {
+  return offers
+    .filter((o) => isProductAvailable(o) && !isShopTemporarilyClosed(o.shop))
+    .sort((a, b) => updatedAtMs(b) - updatedAtMs(a))
+    .slice(0, limit);
 }
 export function nearestId(offers: Offer[], from: [number, number]) {
   // v1.5.23 (كونان): «الأقرب» هو الأقرب المتوفر فعلاً — النافد
@@ -577,6 +613,16 @@ export function pickupTimeToMs(label: string, now: number = Date.now()): number 
  */
 export function availablePickupOptions(now: number = Date.now()): readonly string[] {
   return PICKUP_TIME_OPTIONS.filter((label) => {
+    // «اليوم بعد ساعة/ساعتين» ليلاً يكذبان عند عبور منتصف الليل
+    // بتوقيت دمشق (كونان): حجز 23:30 يصير غداً 00:30 والتسمية
+    // «اليوم» — يُخفى الخيار عند العبور (قرار معاذ).
+    if (label === "اليوم بعد ساعة" || label === "اليوم بعد ساعتين") {
+      const p = damascusParts(now);
+      const t = pickupTimeToMs(label, now);
+      if (t == null) return false;
+      const tp = damascusParts(t);
+      return tp.year === p.year && tp.month === p.month && tp.day === p.day;
+    }
     if (label === "اليوم قبل المغرب") {
       // مغرب اليوم نفسه — لا المدوَّر إلى الغد: بعد 18:00 يُخفى الخيار
       // (التدوير في pickupTimeToMs حماية للمسار القديم فقط).
@@ -809,8 +855,55 @@ export function searchOrFilter(q: string): string {
   // الدقيق (عيب كونان 2026-12-17 23:21Z).
   const cleaned = q.replace(/[,()]/g, " ").trim().replace(/\s+/g, " ");
   if (!cleaned) return "";
-  const pattern = `%${escapeLike(cleaned)}%`;
-  return `name.ilike.${pattern},description.ilike.${pattern},shop.name.ilike.${pattern}`;
+  // متغيرات الهمزة والتاء المربوطة والألف المقصورة (كونان): بحث
+  // «اسمنت» يجب أن يطابق منتجاً اسمه «إسمنت» والعكس، وilike حرفي.
+  // نولّد صيغ الاستعلام الممكنة (بسقف) ونطابق أيّاً منها في الحقول
+  // الثلاثة — بلا عمود مطبَّع على الخادم ولا جلب السوق كله للعميل.
+  const variants = arabicSearchVariants(cleaned);
+  return variants
+    .flatMap((v) => {
+      const pattern = `%${escapeLike(v)}%`;
+      return [`name.ilike.${pattern}`, `description.ilike.${pattern}`, `shop.name.ilike.${pattern}`];
+    })
+    .join(",");
+}
+
+/**
+ * صيغ الاستعلام بتبديل المحارف المتكافئة عند الكتابة العامية، بسقف
+ * 16 صيغة حتى لا يتضخم مرشّح OR؛ الأصلية أولاً دائماً. التبديل
+ * موضعي حتى لا تتولد صيغ عبثية: الألف بأشكالها في أول الكلمة فقط
+ * («اسمنت»/«إسمنت»)، ة/ه وى/ي في آخرها («مدرسه»/«مدرسة»)، وؤ/ئ
+ * حيثما وقعتا. التشكيل والتطويل يُحذفان.
+ */
+export function arabicSearchVariants(q: string): string[] {
+  const base = q.replace(/[\u064B-\u0652\u0670ـ]/g, "");
+  const chars = [...base];
+  const optionsAt = (i: number): string[] => {
+    const ch = chars[i]!;
+    const wordStart = i === 0 || chars[i - 1] === " ";
+    const wordEnd = i === chars.length - 1 || chars[i + 1] === " ";
+    if (wordStart && "اأإآ".includes(ch)) return ["ا", "أ", "إ", "آ"];
+    if (wordEnd && (ch === "ة" || ch === "ه")) return ["ة", "ه"];
+    if (wordEnd && (ch === "ى" || ch === "ي")) return ["ى", "ي"];
+    if (ch === "ؤ") return ["ؤ", "و"];
+    if (ch === "ئ") return ["ئ", "ي"];
+    return [ch];
+  };
+  let variants = [""];
+  for (let i = 0; i < chars.length; i++) {
+    const options = optionsAt(i);
+    const next: string[] = [];
+    for (const v of variants) {
+      for (const o of options) {
+        next.push(v + o);
+        if (next.length >= 64) break;
+      }
+      if (next.length >= 64) break;
+    }
+    variants = next;
+  }
+  const unique = [...new Set([base, ...variants])];
+  return unique.slice(0, 16);
 }
 // Synthetic email, never mailed; domain must resolve in DNS (Supabase validates it).
 const SYNTHETIC_EMAIL_DOMAIN = "bgthgxflcrikwbybvebz.supabase.co";
@@ -1063,6 +1156,56 @@ export async function fetchOffers(filter: {
 }) {
   return (await fetchOffersPage(filter)).offers;
 }
+
+/**
+ * عروض بمعرفاتها للمفضلة (كونان): بلا استبعاد المنتهية — المحفوظ
+ * المنتهي يظهر بشارة «منتهٍ» بدل أن يختفي وتقول الصفحة «لا منتجات
+ * محفوظة». المخفي/المحذوف لا يرجع أصلاً (RLS) فيُحسب غير متاح.
+ */
+export async function fetchOffersByIds(ids: string[]): Promise<Offer[]> {
+  if (!ids.length) return [];
+  const { data, error } = await supabase
+    .from("products")
+    .select("*, shop:shops!inner(*)")
+    .in("id", ids);
+  if (error) throw error;
+  const offers = await withPhotoUrls(data as unknown as Offer[]);
+  const byId = new Map(offers.map((o) => [o.id, o]));
+  return ids.flatMap((id) => {
+    const o = byId.get(id);
+    return o ? [o as Offer] : [];
+  });
+}
+
+/** تجديد رابط صورة موقّع منتهٍ (كونان): رابط جديد ساعة، أو null. */
+export async function renewSignedPhotoUrl(path: string): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.storage
+      .from("product-photos")
+      .createSignedUrl(path, 3600);
+    if (error) return null;
+    return data?.signedUrl ?? null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * اختيار دكان المالك حتمياً عند وجود أكثر من صف لنفس المالك (تسجيل
+ * من جهازين قبل قيد الفرادة — كونان): المعتمد أولاً ثم الأقدم إنشاءً
+ * ثم المعرّف، فلا يرمي maybeSingle ويقفل «دكاني» نهائياً.
+ */
+export function pickMyShop(shops: Shop[]): Shop | null {
+  if (!shops.length) return null;
+  return [...shops].sort((a, b) => {
+    const rank = (x: Shop) => (x.status === "approved" ? 0 : x.status === "pending" ? 1 : 2);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    const ca = a.created_at ?? "";
+    const cb = b.created_at ?? "";
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  })[0]!;
+}
+
 export async function fetchShops() {
   const { data, error } = await supabase.from("shops").select("*").eq("status", "approved").order("name");
   if (error) throw error;

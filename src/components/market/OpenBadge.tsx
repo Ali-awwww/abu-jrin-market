@@ -1,4 +1,4 @@
-import { hoursLabel, isShopOpen, isShopTemporarilyClosed, tempClosedLabel, type Shop } from "@/lib/market";
+import { hoursLabel, isShopOpen, isShopTemporarilyClosed, tempClosedDetail, type Shop } from "@/lib/market";
 
 export function OpenBadge({ shop }: { shop: Shop }) {
   // «مغلق مؤقتاً» شارة مختلفة بلون مختلف عن «مغلق الآن» (ساعات العمل).
@@ -8,7 +8,9 @@ export function OpenBadge({ shop }: { shop: Shop }) {
         <span className="rounded-full bg-destructive px-2.5 py-0.5 font-bold text-destructive-foreground">
           ⏸️ مغلق مؤقتاً
         </span>
-        <span className="text-muted-foreground">{tempClosedLabel(shop)}</span>
+        {tempClosedDetail(shop) && (
+          <span className="text-muted-foreground">{tempClosedDetail(shop)}</span>
+        )}
       </span>
     );
   }

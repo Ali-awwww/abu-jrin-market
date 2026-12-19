@@ -6,7 +6,10 @@ import type { Offer } from "@/lib/market";
 // ما يُرسل فعلاً في جسم invoke، لا البطاقات فقط.
 const mockFetchOffersPage = vi.hoisted(() => vi.fn());
 const mockInvoke = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/market", () => ({ fetchOffersPage: mockFetchOffersPage }));
+vi.mock("@/lib/market", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/market")>();
+  return { ...actual, fetchOffersPage: mockFetchOffersPage };
+});
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: mockInvoke } },
 }));

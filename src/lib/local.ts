@@ -151,8 +151,14 @@ export function addNotification(n: Omit<AppNotification, "id" | "at" | "read">):
     read: false,
   };
   // منع التكرار: نفس النوع والعنوان خلال آخر 24 ساعة لا يُضاف مرتين.
+  // الفرق السالب (تنبيه محفوظ بطابع مستقبلي بعد تصحيح ساعة الجهاز)
+  // لا يكبت تنبيهات اليوم حتى الطابع المستقبلي + 24 ساعة (كونان).
   const dup = list.some(
-    (x) => x.kind === item.kind && x.title === item.title && item.at - x.at < 24 * 3600_000,
+    (x) =>
+      x.kind === item.kind &&
+      x.title === item.title &&
+      item.at - x.at >= 0 &&
+      item.at - x.at < 24 * 3600_000,
   );
   if (dup) return null;
   writeJson("notifications", [item, ...list].slice(0, 50));

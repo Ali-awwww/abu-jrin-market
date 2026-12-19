@@ -24,7 +24,10 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 
 // بطاقات عروض المساعد تأتي من askAssistant — نستبدلها بعروض ثابتة.
 const mockAskAssistant = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/assistant", () => ({ askAssistant: mockAskAssistant }));
+vi.mock("@/lib/assistant", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/assistant")>();
+  return { ...actual, askAssistant: mockAskAssistant };
+});
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 
 vi.mock("@/integrations/supabase/client", () => ({

@@ -3,7 +3,7 @@ import { Mic, MicOff, Send, MessageSquare, X, Volume2, VolumeX, Phone, MessageCi
 import { Capacitor } from "@capacitor/core";
 import { SpeechRecognition } from "@capacitor-community/speech-recognition";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
-import { askAssistant } from "@/lib/assistant";
+import { askAssistant, trimAssistantHistory } from "@/lib/assistant";
 import { formatSyp, formatUsd, hasUsdPrice, intlPhone, isProductAvailable, isShopTemporarilyClosed, tempClosedLabel, whatsappLink, type Offer } from "@/lib/market";
 
 type Message = {
@@ -190,10 +190,14 @@ export function Assistant() {
     if (!queryText) setInput("");
     setLoading(true);
 
-    const history = newMessages.slice(0, -1).map((m) => ({
-      role: m.sender === "user" ? ("user" as const) : ("assistant" as const),
-      content: m.text,
-    }));
+    // تاريخ مقصوص (كونان): إرسال المحادثة كاملة كان يعطّل المساعد
+    // نهائياً في الجلسة الطويلة عند سقف 64KB على الخادم.
+    const history = trimAssistantHistory(
+      newMessages.slice(0, -1).map((m) => ({
+        role: m.sender === "user" ? ("user" as const) : ("assistant" as const),
+        content: m.text,
+      })),
+    );
 
     try {
       const res = await askAssistant(q, history);

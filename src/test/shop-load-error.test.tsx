@@ -16,7 +16,17 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: (...args: unknown[]) => shopRowMock(...args) }) }),
+      // useMyShop يجلب قائمة ويختار حتمياً (v1.5.27): المحاكاة تحوّل
+      // صف الاختبار الواحد إلى قائمة من صف واحد.
+      select: () => ({
+        eq: () => ({
+          maybeSingle: (...args: unknown[]) => shopRowMock(...args),
+          then: (resolve: (v: unknown) => void) =>
+            shopRowMock().then((r: { data: unknown; error?: unknown }) =>
+              resolve({ data: r.data ? [r.data] : r.error ? null : [], error: r.error ?? null }),
+            ),
+        }),
+      }),
       delete: () => ({ eq: () => Promise.resolve({ error: null }) }),
     }),
     storage: { from: () => ({}) },

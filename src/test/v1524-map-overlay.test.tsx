@@ -164,12 +164,12 @@ describe("v1.5.24 — map loading overlay never traps the map (Konan)", () => {
     });
   });
 
-  it("version lock: package.json is 1.5.26 / versionCode 31", () => {
+  it("version lock: package.json is 1.5.27 / versionCode 32", () => {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf-8")) as {
       version: string;
       versionCode: number;
     };
-    expect(pkg.version).toBe("1.5.26");
-    expect(pkg.versionCode).toBe(31);
+    expect(pkg.version).toBe("1.5.27");
+    expect(pkg.versionCode).toBe(32);
   });
 });

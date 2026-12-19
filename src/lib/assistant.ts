@@ -1,5 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
-import { fetchOffersPage, type Offer } from "./market";
+import {
+  fetchOffersPage, isProductAvailable, isShopTemporarilyClosed,
+  normalizeArabicSearch, type Offer,
+} from "./market";
 
 export function parseAssistantQuery(text: string): { product?: string | undefined; shop?: string | undefined } {
   if (!text) return {};
@@ -59,6 +62,20 @@ export function parseAssistantQuery(text: string): { product?: string | undefine
  */
 export const ASSISTANT_CONTEXT_LIMIT = 30;
 
+/**
+ * قصّ تاريخ المحادثة قبل الإرسال (كونان): الخادم يرفض جسماً فوق
+ * 64KB قبل قصّه لآخر 10، فالجلسة الطويلة كانت تتعطل نهائياً وكل
+ * محاولة أكبر من سابقتها. آخر 10 رسائل، وكل رسالة بسقف 1000 حرف.
+ */
+export function trimAssistantHistory(
+  history: { role: "user" | "assistant"; content: string }[],
+): { role: "user" | "assistant"; content: string }[] {
+  return history.slice(-10).map((m) => ({
+    role: m.role,
+    content: [...m.content].slice(0, 1000).join(""),
+  }));
+}
+
 // كلمات سؤال عام لا تسمّي منتجاً ولا دكاناً: وجودها وحدها يعني
 // سؤالاً عاماً عن السوق («شو أرخص شي؟») لا بحثاً عن منتج بهذا الاسم.
 const GENERAL_WORDS = new Set([
@@ -70,15 +87,19 @@ const GENERAL_WORDS = new Set([
 ]);
 // كلمات طلب الهاتف: تُحذف من كلمات البحث حين يبقى غيرها (السؤال
 // عن رقم دكان مسمّى)، ولا تُحذف إن كانت هي المنتج المطلوب نفسه.
+const GENERAL_WORDS_NORM = new Set([...GENERAL_WORDS].map((w) => normalizeArabicSearch(w)));
 const PHONE_WORDS = new Set(["هاتف", "رقم", "اتصل", "اتصال", "واتساب", "تواصل"]);
 const PHONE_INTENT = /هاتف|رقم|اتصل|اتصال|واتساب|تواصل/;
 
 function meaningfulTokens(phrase: string | undefined, phoneWanted: boolean): string[] {
   if (!phrase) return [];
-  const tokens = phrase
+  const tokens = normalizeArabicSearch(phrase)
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((t) => t.length >= 2 && !GENERAL_WORDS.has(t));
+    .filter((t) => t.length >= 2 && !GENERAL_WORDS_NORM.has(t))
+    // «الإسمنت» في السؤال يطابق «إسمنت» في الاسم: «ال» التعريف
+    // تُجرَّد من كلمة البحث (لا من كلمات قصيرة مثل «الآن»).
+    .map((t) => (t.startsWith("ال") && t.length > 4 ? t.slice(2) : t));
   if (phoneWanted && tokens.some((t) => !PHONE_WORDS.has(t))) {
     return tokens.filter((t) => !PHONE_WORDS.has(t));
   }
@@ -105,21 +126,32 @@ export async function askAssistant(
   // فأي تضييق به قد يُخرج مطابقة حقيقية قبل أن تُفحص.
   const matches = (o: Offer): boolean => {
     if (!specific) return true;
-    const haystack =
-      `${o.name} ${o.description ?? ""} ${o.category} ${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
-    const shopText = `${o.shop.name} ${o.shop.owner_name}`.toLowerCase();
+    const haystack = normalizeArabicSearch(
+      `${o.name} ${o.description ?? ""} ${o.category} ${o.shop.name} ${o.shop.owner_name}`,
+    ).toLowerCase();
+    const shopText = normalizeArabicSearch(`${o.shop.name} ${o.shop.owner_name}`).toLowerCase();
     if (shopTokens.length && !shopTokens.every((t) => shopText.includes(t))) return false;
     return tokens.every((t) => haystack.includes(t));
   };
+  // غير المتوفر والمغلق مؤقتاً خارج المطابقة والسياق كلياً (كونان،
+  // قرار معاذ): لا يدّعي المساعد توفرهما ولا تصل أرقام هواتفهما
+  // ولا يستهلكان سقف أرخص 30. وجودهما وحدهما يُقال بصدق أدناه.
+  const bookable = (o: Offer): boolean =>
+    isProductAvailable(o) && !isShopTemporarilyClosed(o.shop);
 
   const matched: Offer[] = [];
+  let excludedMatched = 0;
   try {
     // صفحات من الأرخص أولاً بحجم السقف نفسه: الحالة المعتادة صفحة
     // واحدة، ولا تُجلب التالية إلا إن لم يكتمل السقف بالمطابقة
     // وبقي في السوق ما لم يُفحص (rawCount قبل استبعاد المنتهية).
     for (let offset = 0; matched.length < ASSISTANT_CONTEXT_LIMIT; offset += ASSISTANT_CONTEXT_LIMIT) {
       const page = await fetchOffersPage({ limit: ASSISTANT_CONTEXT_LIMIT, offset });
-      matched.push(...page.offers.filter(matches));
+      for (const o of page.offers) {
+        if (!matches(o)) continue;
+        if (bookable(o)) matched.push(o);
+        else excludedMatched++;
+      }
       if (page.rawCount < ASSISTANT_CONTEXT_LIMIT) break;
     }
   } catch (err) {
@@ -151,6 +183,9 @@ export async function askAssistant(
           (phoneWanted ? ` | الهاتف: ${o.shop.phone}` : "")
       )
       .join("\n");
+  } else if (specific && excludedMatched > 0) {
+    context =
+      "المنتج المطلوب موجود في السوق لكنه غير متوفر حالياً أو دكانه مغلق مؤقتاً — لا حجز ولا تواصل عنه حالياً، ولا تذكر أي رقم هاتف.";
   } else if (specific) {
     // لا مطابقة لطلب محدد ليست «قاعدة فارغة»: السوق قد يكون مليئاً
     // بغير ما سُئل عنه، والمساعد يجب أن يقول ذلك بصدق.
@@ -161,7 +196,7 @@ export async function askAssistant(
 
   try {
     const { data, error } = await supabase.functions.invoke("chat-assistant", {
-      body: { message, history, context },
+      body: { message, history: trimAssistantHistory(history), context },
     });
 
     if (error || !data || !data.reply) {

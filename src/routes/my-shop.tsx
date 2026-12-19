@@ -88,11 +88,25 @@ export function RegisterShop({ userId }: { userId: string }) {
     e.preventDefault();
     if (!pin && !f.address.trim()) return void toast.error("حدد الموقع على الخريطة أو اكتب العنوان");
     setBusy(true);
+    // فحص وجود سابق (كونان): تسجيل من تبويبين/جهازين كان يخلق
+    // دكانين لنفس المالك فيقفل «دكاني». القيد الفريد على الخادم
+    // (ترحيل 0016) هو الحارس الأخير ورسالته تُترجم هنا بصدق.
+    const { data: existing, error: checkError } = await supabase
+      .from("shops").select("id").eq("owner_id", userId).limit(1);
+    if (!checkError && existing && existing.length > 0) {
+      setBusy(false);
+      toast.error("لديك دكان مسجّل أصلاً — حدّث الصفحة لعرضه");
+      qc.invalidateQueries({ queryKey: ["my-shop"] });
+      return;
+    }
     const { error } = await supabase.from("shops").insert({
       ...f, phone: f.phone.replace(/\D/g, ""), owner_id: userId, lat: pin?.[0] ?? null, lng: pin?.[1] ?? null,
     });
     setBusy(false);
-    if (error) return void toast.error("تعذر تسجيل الدكان");
+    if (error) {
+      const dup = /duplicate|unique/i.test(error.message ?? "");
+      return void toast.error(dup ? "لديك دكان مسجّل أصلاً — حدّث الصفحة لعرضه" : "تعذر تسجيل الدكان");
+    }
     toast.success("تم إرسال الدكان للموافقة");
     qc.invalidateQueries({ queryKey: ["my-shop"] });
   }

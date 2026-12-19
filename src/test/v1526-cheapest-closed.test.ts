@@ -49,7 +49,7 @@ const closedShop = (o: Offer): Offer => ({
   },
 });
 
-describe("v1.5.26 — cheapest excludes temporarily closed shops (Konan)", () => {
+describe("v1.5.27 — cheapest excludes temporarily closed shops (Konan)", () => {
   it("cheapestIds: أرخص منتجين بنفس الاسم والوحدة في دكان مغلق مؤقتاً — الشارة للمفتوح", () => {
     const closedCheapest = closedShop(offer("closed", 5000));
     const openNext = offer("open", 6000);
@@ -84,7 +84,7 @@ describe("v1.5.26 — cheapest excludes temporarily closed shops (Konan)", () =>
   });
 
   // عيب كونان الثاني 2026-12-17 23:21Z (عند cfd2b5dbea نفسه، دُمج في
-  // 1.5.26 قبل نشرها): بحث «(بطاطا)» أو «بطاطا,» كان يصير النمط
+  // 1.5.27 قبل نشرها): بحث «(بطاطا)» أو «بطاطا,» كان يصير النمط
   // «% بطاطا %» فلا يطابق الاسم الدقيق «بطاطا»، وبحث «,» وحدها يعيد
   // سلسلة فارغة تمرَّر إلى .or(). المطلوب: قصّ النص المنظّف ودمج
   // مسافاته، وعدم استدعاء .or() إن فرغ بعد التنظيف.
@@ -101,9 +101,9 @@ describe("v1.5.26 — cheapest excludes temporarily closed shops (Konan)", () =>
     expect(searchOrFilter("()")).toBe("");
   });
 
-  it("version lock: package.json is 1.5.26 / versionCode 31", () => {
+  it("version lock: package.json is 1.5.27 / versionCode 32", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-    expect(pkg.version).toBe("1.5.26");
-    expect(pkg.versionCode).toBe(31);
+    expect(pkg.version).toBe("1.5.27");
+    expect(pkg.versionCode).toBe(32);
   });
 });

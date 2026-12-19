@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 // فشل جلب العروض لا يجعل المساعد يدّعي قاعدة فارغة (كونان 2026-12-16).
 const mockFetchOffersPage = vi.hoisted(() => vi.fn());
 const mockInvoke = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/market", () => ({ fetchOffersPage: mockFetchOffersPage }));
+vi.mock("@/lib/market", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/market")>();
+  return { ...actual, fetchOffersPage: mockFetchOffersPage };
+});
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: mockInvoke } },
 }));

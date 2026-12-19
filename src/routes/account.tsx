@@ -114,8 +114,11 @@ function Account() {
 }
 
 /** صندوق التنبيهات الهادئة داخل التطبيق (99/100/114): يظهر عند فتح التطبيق، بلا إشعارات دفع. */
-function NotificationsSection() {
+export function NotificationsSection() {
   const [notes, setNotes] = useState(() => loadNotifications());
+  // ما بعد العاشر كان لا يُرى أبداً ويُعلَّم مقروءاً دون رؤية (كونان):
+  // «عرض المزيد» يكشف الباقي قبل أي تعليم.
+  const [visibleCount, setVisibleCount] = useState(10);
   const unread = unreadNotificationCount();
   if (!notes.length) return null;
   return (
@@ -134,13 +137,22 @@ function NotificationsSection() {
         </button>
       </div>
       <ul className="space-y-2">
-        {notes.slice(0, 10).map((n) => (
+        {notes.slice(0, visibleCount).map((n) => (
           <li key={n.id} className={`rounded-xl border border-border p-3 ${n.read ? "opacity-60" : ""}`}>
             <p className="text-lg font-bold">{n.title}</p>
             <p className="text-base text-muted-foreground">{n.body}</p>
           </li>
         ))}
       </ul>
+      {notes.length > visibleCount && (
+        <button
+          type="button"
+          className="w-full py-2 text-center text-base font-bold text-primary"
+          onClick={() => setVisibleCount((c) => c + 10)}
+        >
+          عرض المزيد ({notes.length - visibleCount} متبقٍّ)
+        </button>
+      )}
       <button
         type="button"
         className="w-full py-2 text-center text-base text-muted-foreground"

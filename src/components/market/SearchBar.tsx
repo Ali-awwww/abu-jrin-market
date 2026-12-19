@@ -14,6 +14,11 @@ const VOICE_FALLBACK_LOCALE = "ar-SA";
 export function SearchBar({ initial = "" }: { initial?: string }) {
   const [q, setQ] = useState(initial);
   const [listening, setListening] = useState(false);
+  // حارس بدء متزامن (كونان): listening لا تصبح true إلا بعد انتظار
+  // الاستيراد/الفحص/الإذن، فنقرتان سريعتان كانتا تبدآن جلستين
+  // والثانية تكتب فوق دالة إيقاف الأولى فتصبح غير قابلة للإيقاف.
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
   const [voiceMsg, setVoiceMsg] = useState("");
   const navigate = useNavigate();
   // جلسة الاستماع الجارية (ويب أو Capacitor) ودالة إيقافها: مغادرة
@@ -33,6 +38,17 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
   }, []);
 
   async function startVoice() {
+    if (startingRef.current || listening || voiceStopRef.current) return;
+    startingRef.current = true;
+    try {
+      await startVoiceInner();
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }
+
+  async function startVoiceInner() {
     setVoiceMsg("");
     // 1) Web Speech API في المتصفح.
     const Ctor =
@@ -130,6 +146,9 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
       }
     }
     // 2) إضافة Capacitor الأصلية (في تطبيق أندرويد).
+    // الزر يُعطَّل طوال انتظار الاستيراد/الفحص/الإذن هنا فقط؛ مسار
+    // الويب متزامن ويعطّله listening نفسه.
+    setStarting(true);
     let stopThis: (() => void) | null = null;
     try {
       const mod = await import("@capacitor-community/speech-recognition");
@@ -204,7 +223,7 @@ export function SearchBar({ initial = "" }: { initial?: string }) {
         <button
           type="button"
           onClick={startVoice}
-          disabled={listening}
+          disabled={listening || starting}
           aria-label="بحث صوتي"
           title="بحث صوتي بالعربية — يحتاج اتصالاً، والصوت لا يُحفظ"
           className={`flex h-12 shrink-0 items-center justify-center rounded-xl px-3 text-lg font-bold ${listening ? "bg-accent text-accent-foreground" : "border border-border bg-card"}`}

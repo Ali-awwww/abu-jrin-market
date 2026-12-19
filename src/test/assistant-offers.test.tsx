@@ -6,7 +6,10 @@ import type { Offer } from "@/lib/market";
 // بطاقات عروض المساعد تأتي من askAssistant (fetchOffers) — نستبدلها
 // بعروض ثابتة حتى يكون الاختبار عن عرض البطاقة لا عن الشبكة/Gemini.
 const mockAskAssistant = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/assistant", () => ({ askAssistant: mockAskAssistant }));
+vi.mock("@/lib/assistant", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/assistant")>();
+  return { ...actual, askAssistant: mockAskAssistant };
+});
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 
 beforeAll(() => {
