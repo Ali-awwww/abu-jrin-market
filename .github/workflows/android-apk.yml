@@ -125,4 +125,4 @@ jobs:
           # يفشل بصوت عالٍ بدل بناء نسخة برقم خاطئ بصمت.
           test "$TAG" = "v$VERSION" || { echo "release_tag ($TAG) لا يطابق إصدار package.json (v$VERSION) — صحّح المدخل أو ارفع الإصدار أولاً" >&2; exit 1; }
           APK=android/app/build/outputs/apk/release/app-release.apk
-          gh release create "$TAG" "$APK" --title "$TAG" --notes "v$VERSION (versionCode $CODE) — سوق قرية أبو جرين" || true
+          gh release create "$TAG" "$APK" --title "$TAG" --notes "v$VERSION (versionCode $CODE) — سوق قرية أبو جرين" 
