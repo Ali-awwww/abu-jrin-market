@@ -190,10 +190,11 @@ ${context || 'لا توجد بيانات متاحة حالياً'}`;
 
     throw new Error(lastError || 'Gemini request failed');
   } catch (error: unknown) {
-    const errMessage = error instanceof Error ? error.message : String(error);
+    // التفاصيل (اسم سر ناقص، جسم خطأ Gemini) في سجل الخادم فقط؛
+    // المتصل يرى رداً عاماً ثابتاً (كونان 2026-12-20).
     console.error('Chat assistant error:', error);
     return new Response(
-      JSON.stringify({ error: errMessage || 'Internal error' }),
+      JSON.stringify({ error: 'Assistant unavailable' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

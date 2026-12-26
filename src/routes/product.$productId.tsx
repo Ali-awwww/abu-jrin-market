@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
-  PICKUP_TIME_OPTIONS, availablePickupOptions, bookingFreshStockError, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, hasUsdPrice, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
+  availablePickupOptions, bookingFreshStockError, bookingLink, bookingQtyError, categoryDescription, fetchOffers, fetchProduct, formatSyp, formatUsd, hasUsdPrice, isExpiringSoon, isProductAvailable, isProductExpired, isShopTemporarilyClosed, MAX_BOOKING_QTY, pickupTimeToMs, recordProductEvent, sameNameOffers, shopDistance,
 } from "@/lib/market";
 import {
   checkRestocked, insertBookingRowOnServer, isFavoriteProduct, isOnWaitlist, loadBookings, saveBooking, toggleFavoriteProduct, toggleWaitlistProduct,
@@ -43,7 +43,9 @@ export function ProductPage() {
   const [fav, setFav] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [qty, setQty] = useState("2");
-  const [pickup, setPickup] = useState<string>(PICKUP_TIME_OPTIONS[0]);
+  // الافتراضي أول خيار متاح فعلاً الآن (كونان 2026-12-21: ليلاً كان
+  // «اليوم بعد ساعة» مخفياً من القائمة وباقياً في الحالة الخفية).
+  const [pickup, setPickup] = useState<string>(() => availablePickupOptions()[0]!);
   const [reported, setReported] = useState(false);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
   const [showReport, setShowReport] = useState(false);
@@ -58,7 +60,7 @@ export function ProductPage() {
     setShowReport(false);
     setReportReason(REPORT_REASONS[0]);
     setQty("2");
-    setPickup(PICKUP_TIME_OPTIONS[0]);
+    setPickup(availablePickupOptions()[0]!);
   }, [productId]);
 
   const o = q.data;
@@ -188,8 +190,11 @@ export function ProductPage() {
       toast.error(freshErr);
       return;
     }
+    // تحقق عند الحجز: التسمية المختارة ما زالت متاحة (قد يعبر
+    // الوقت منتصف الليل والصفحة مفتوحة) وإلا أول متاح.
+    const pickupLabel = availablePickupOptions().includes(pickup) ? pickup : availablePickupOptions()[0]!;
     // الطابع الزمني الحقيقي للاستلام يُحفظ مع التسمية العربية (D1).
-    const pickupAt = pickupTimeToMs(pickup);
+    const pickupAt = pickupTimeToMs(pickupLabel);
     const local = saveBooking({
       productId: p.id,
       productName: p.name,
@@ -197,7 +202,7 @@ export function ProductPage() {
       shopName: p.shop.name,
       qty: n,
       unit: p.unit,
-      pickupTime: pickup,
+      pickupTime: pickupLabel,
       pickupAt: pickupAt ?? null,
       status: "pending",
     });
@@ -223,7 +228,7 @@ export function ProductPage() {
       if (!outcome) return;
       mark("serverId" in outcome ? { serverId: outcome.serverId } : { serverSynced: true });
     })();
-    window.open(bookingLink(p.shop.phone, p.name, p.unit, n, pickup), "_blank", "noopener");
+    window.open(bookingLink(p.shop.phone, p.name, p.unit, n, pickupLabel), "_blank", "noopener");
     toast.success("تم حفظ الحجز في «حجوزاتي» — أرسل رسالة واتساب ليؤكده صاحب الدكان");
   }
 
@@ -335,6 +340,12 @@ export function ProductPage() {
             {REPORT_REASONS.map((r) => <option key={r}>{r}</option>)}
           </select>
           <Button size="xl" className="w-full" disabled={reportBusy} onClick={sendReport}>{reportBusy ? "جارٍ الإرسال..." : "إرسال البلاغ"}</Button>
+          <Button size="xl" variant="outline" className="w-full" disabled={reportBusy} onClick={() => setShowReport(false)}>إلغاء</Button>
+          {!user && (
+            <p className="text-center text-base text-muted-foreground">
+              البلاغ من حساب مسجّل فقط — <Link to="/account" className="font-bold text-primary">سجّل الدخول</Link>
+            </p>
+          )}
         </section>
       )}
       {reported && <p className="text-center text-base text-muted-foreground">✓ وصل بلاغك إلى الإدارة — قيد المراجعة</p>}
@@ -354,7 +365,8 @@ export function PriceComparison({ name, unit, currentId }: { name: string; unit:
   const q = useQuery({ queryKey: ["compare", name], queryFn: () => fetchOffers({ q: name }) });
   if (q.isLoading) return <p className="text-base text-muted-foreground">جارِ تحميل المقارنة...</p>;
   if (q.isError || !q.data) return null;
-  const rows = sameNameOffers(q.data, name, unit).filter((o) => o.id !== currentId && isProductAvailable(o));
+  // المغلق مؤقتاً لا يتصدّر المقارنة كخيار قابل للشراء (كونان 2026-12-21).
+  const rows = sameNameOffers(q.data, name, unit).filter((o) => o.id !== currentId && isProductAvailable(o) && !isShopTemporarilyClosed(o.shop));
   if (!rows.length) return null;
   return (
     <section className="rounded-2xl border border-border bg-card p-4 shadow-soft">

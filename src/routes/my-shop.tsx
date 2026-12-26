@@ -388,13 +388,14 @@ function HoursForm({ shop, userId }: { shop: Shop; userId: string }) {
       return void toast.error("أدخل ساعة صحيحة بصيغة HH:MM");
     // أي زوج فتح/إغلاق مسموح، بما فيه الإغلاق بعد منتصف الليل — isOpenAt يعالج ذلك.
     setBusy(true);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("shops")
       .update({ open_time: open, close_time: close })
       .eq("id", shop.id)
-      .eq("owner_id", userId);
+      .eq("owner_id", userId)
+      .select("id");
     setBusy(false);
-    if (error) return void toast.error("تعذر حفظ ساعات العمل");
+    if (error || !data?.length) return void toast.error("تعذر حفظ ساعات العمل");
     toast.success("تم حفظ ساعات العمل");
     qc.invalidateQueries({ queryKey: ["my-shop"] });
     qc.invalidateQueries({ queryKey: ["shops"] });
@@ -487,7 +488,7 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
       const { condition: _c, expiry_date: _e, old_price_syp: _o, ...rest } = row;
       const payload = withNewColumns ? row : rest;
       return d.id
-        ? supabase.from("products").update(payload).eq("id", d.id)
+        ? supabase.from("products").update(payload).eq("id", d.id).select("id")
         : supabase.from("products").insert({ ...payload, shop_id: shopId });
     };
     let res = await saveRow(true);
@@ -498,6 +499,9 @@ function ProductForm({ draft, shopId, userId, onDone }: { draft: Draft; shopId: 
     }
     setBusy(false);
     if (res.error) return void toast.error("تعذر الحفظ");
+    // تعديل منتج بصفر صفوف (حُذف/منعته السياسة) ليس حفظاً.
+    if (d.id && !(res as { data?: unknown[] }).data?.length)
+      return void toast.error("تعذر الحفظ — لم يُحدَّث المنتج");
     toast.success(savedWithoutNewColumns ? "تم الحفظ، لكن الحقول الجديدة (الحالة/الانتهاء/السعر القديم) تحتاج تطبيق الترحيل في قاعدة البيانات" : "تم الحفظ");
     onDone();
   }
@@ -585,7 +589,7 @@ function ShopStatusForm({ shop, userId }: { shop: Shop; userId: string }) {
     if (announcement.trim() && !isValidAnnouncement(announcement))
       return void toast.error("الإعلان سطر واحد حتى 140 حرفاً وبلا روابط");
     setBusy(true);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("shops")
       .update({
         temp_closed: tempClosed,
@@ -594,8 +598,10 @@ function ShopStatusForm({ shop, userId }: { shop: Shop; userId: string }) {
         announcement: announcement.trim() || null,
       })
       .eq("id", shop.id)
-      .eq("owner_id", userId);
+      .eq("owner_id", userId)
+      .select("id");
     setBusy(false);
+    if (!error && !data?.length) return void toast.error("تعذّر الحفظ — لم يُحدَّث الدكان");
     if (error) {
       if (/temp_closed|closed_message|closed_until|announcement/.test(error.message))
         return void toast.error("هذه الحقول تحتاج تطبيق الترحيل في قاعدة البيانات أولاً");
@@ -707,8 +713,8 @@ function ShopBookings({ shopId }: { shopId: string }) {
   });
   if (bookings.isError) return null;
   async function setStatus(id: string, status: BookingStatus) {
-    const { error } = await supabase.from("bookings").update({ status }).eq("id", id);
-    if (error) return void toast.error("تعذّر تحديث الحالة");
+    const { data, error } = await supabase.from("bookings").update({ status }).eq("id", id).select("id");
+    if (error || !data?.length) return void toast.error("تعذّر تحديث الحالة");
     toast.success(`الحجز الآن: ${BOOKING_STATUS_LABEL[status]}`);
     qc.invalidateQueries({ queryKey: ["shop-bookings"] });
   }
@@ -745,6 +751,7 @@ function ShopBookings({ shopId }: { shopId: string }) {
                   كانت تلغي حجزاً مؤكداً. */}
               {(b.status === "pending" || b.status === "confirmed") && (
                 <CancelBookingButton
+                  audience="owner"
                   onConfirm={() => setStatus(b.id, "cancelled")}
                   productName={b.product_name}
                   qty={b.qty}

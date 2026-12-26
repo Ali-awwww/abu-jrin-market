@@ -834,7 +834,7 @@ describe("v1.5.15 — قفل الإصدار", () => {
       version: string;
     };
     expect(CURRENT_VERSION).toBe(pkg.version);
-    expect(CURRENT_VERSION).toBe("1.5.27");
+    expect(CURRENT_VERSION).toBe("1.5.28");
   });
 });
 

@@ -211,6 +211,12 @@ export function ShopPage() {
             {REPORT_REASONS.map((r) => <option key={r}>{r}</option>)}
           </select>
           <Button size="xl" className="w-full" disabled={reportBusy} onClick={sendShopReport}>{reportBusy ? "جارٍ الإرسال..." : "إرسال البلاغ"}</Button>
+          <Button size="xl" variant="outline" className="w-full" disabled={reportBusy} onClick={() => setShowReport(false)}>إلغاء</Button>
+          {!user && (
+            <p className="text-center text-base text-muted-foreground">
+              البلاغ من حساب مسجّل فقط — <Link to="/account" className="font-bold text-primary">سجّل الدخول</Link>
+            </p>
+          )}
         </section>
       )}
       {reported && <p className="text-center text-base text-muted-foreground">✓ وصل بلاغك إلى الإدارة — قيد المراجعة</p>}

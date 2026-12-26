@@ -93,10 +93,15 @@ const PHONE_INTENT = /هاتف|رقم|اتصل|اتصال|واتساب|تواص�
 
 function meaningfulTokens(phrase: string | undefined, phoneWanted: boolean): string[] {
   if (!phrase) return [];
-  const tokens = normalizeArabicSearch(phrase)
+  const raw = normalizeArabicSearch(phrase)
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((t) => t.length >= 2 && !GENERAL_WORDS_NORM.has(t))
+    .filter((t) => t.length >= 1 && !GENERAL_WORDS_NORM.has(t));
+  // كلمة التمييز أحادية الحرف («فيتامين د») تبقى إن رافقتها كلمة
+  // أطول (كونان 2026-12-21)؛ وحدها تبقى محذوفة كما كانت.
+  const hasLong = raw.some((t) => t.length >= 2);
+  const tokens = raw
+    .filter((t) => t.length >= 2 || hasLong)
     // «الإسمنت» في السؤال يطابق «إسمنت» في الاسم: «ال» التعريف
     // تُجرَّد من كلمة البحث (لا من كلمات قصيرة مثل «الآن»).
     .map((t) => (t.startsWith("ال") && t.length > 4 ? t.slice(2) : t));
@@ -130,8 +135,11 @@ export async function askAssistant(
       `${o.name} ${o.description ?? ""} ${o.category} ${o.shop.name} ${o.shop.owner_name}`,
     ).toLowerCase();
     const shopText = normalizeArabicSearch(`${o.shop.name} ${o.shop.owner_name}`).toLowerCase();
-    if (shopTokens.length && !shopTokens.every((t) => shopText.includes(t))) return false;
-    return tokens.every((t) => haystack.includes(t));
+    // أحادية الحرف تُطابَق كلمة كاملة فقط، وإلا طابقت أي كلمة فيها الحرف.
+    const tokenIn = (text: string, t: string) =>
+      t.length === 1 ? text.split(/[^\p{L}\p{N}]+/u).includes(t) : text.includes(t);
+    if (shopTokens.length && !shopTokens.every((t) => tokenIn(shopText, t))) return false;
+    return tokens.every((t) => tokenIn(haystack, t));
   };
   // غير المتوفر والمغلق مؤقتاً خارج المطابقة والسياق كلياً (كونان،
   // قرار معاذ): لا يدّعي المساعد توفرهما ولا تصل أرقام هواتفهما
@@ -145,7 +153,9 @@ export async function askAssistant(
     // صفحات من الأرخص أولاً بحجم السقف نفسه: الحالة المعتادة صفحة
     // واحدة، ولا تُجلب التالية إلا إن لم يكتمل السقف بالمطابقة
     // وبقي في السوق ما لم يُفحص (rawCount قبل استبعاد المنتهية).
-    for (let offset = 0; matched.length < ASSISTANT_CONTEXT_LIMIT; offset += ASSISTANT_CONTEXT_LIMIT) {
+    // نجمع واحداً فوق السقف لنعرف أن السياق جزئي فعلاً (كونان
+    // 2026-12-20: سؤال محدد عن الأغلى كان يجيب من أرخص 30 بصمت).
+    for (let offset = 0; matched.length <= ASSISTANT_CONTEXT_LIMIT; offset += ASSISTANT_CONTEXT_LIMIT) {
       const page = await fetchOffersPage({ limit: ASSISTANT_CONTEXT_LIMIT, offset });
       for (const o of page.offers) {
         if (!matches(o)) continue;
@@ -164,11 +174,12 @@ export async function askAssistant(
     };
   }
   matched.sort((a, b) => a.price_syp - b.price_syp);
+  const partial = matched.length > ASSISTANT_CONTEXT_LIMIT;
   matched.splice(ASSISTANT_CONTEXT_LIMIT);
   // سؤال عام امتلأ سياقه بالسقف: الجواب من أرخص 30 فقط وليس كل
   // السوق (كونان 2026-12-17) — يُنبَّه بصدق في السياق وفي الرد
   // نفسه حتمياً، لا يُترك لاجتهاد النموذج.
-  const partialGeneral = !specific && matched.length >= ASSISTANT_CONTEXT_LIMIT;
+  const partialGeneral = partial;
 
   let context: string;
   if (matched.length > 0) {

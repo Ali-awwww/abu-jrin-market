@@ -1,11 +1,18 @@
 // Captures the original Error out-of-band so server.ts can recover the stack
 // when h3 has already swallowed the throw into a generic 500 Response.
 
-let lastCapturedError: { error: unknown; at: number } | undefined;
+// قائمة FIFO لا متغير واحد (كونان 2026-12-20): طلبان متزامنان كان
+// الثاني يدهس خطأ الأول فيُشخَّص العطل خطأً. الأقدم يُستهلك أولاً،
+// وسقف صغير يمنع نمواً بلا حد في isolate طويل العمر.
+const capturedErrors: { error: unknown; at: number }[] = [];
 const TTL_MS = 5_000;
+const MAX_CAPTURED = 20;
 
 function record(error: unknown) {
-  lastCapturedError = { error, at: Date.now() };
+  const now = Date.now();
+  while (capturedErrors.length && now - capturedErrors[0]!.at > TTL_MS) capturedErrors.shift();
+  capturedErrors.push({ error, at: now });
+  while (capturedErrors.length > MAX_CAPTURED) capturedErrors.shift();
 }
 
 // h3's HTTPError serializes to {"status":500,"unhandled":true,"message":"HTTPError"} —
@@ -79,12 +86,7 @@ export function logErrorWithoutRecording(error: unknown): void {
 }
 
 export function consumeLastCapturedError(): unknown {
-  if (!lastCapturedError) return undefined;
-  if (Date.now() - lastCapturedError.at > TTL_MS) {
-    lastCapturedError = undefined;
-    return undefined;
-  }
-  const { error } = lastCapturedError;
-  lastCapturedError = undefined;
-  return error;
+  const now = Date.now();
+  while (capturedErrors.length && now - capturedErrors[0]!.at > TTL_MS) capturedErrors.shift();
+  return capturedErrors.shift()?.error;
 }

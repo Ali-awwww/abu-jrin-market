@@ -23,7 +23,7 @@ export const Route = createFileRoute("/admin")({
 });
 
 function Admin() {
-  const { user, isAdmin, loading, rolesError, retryRoles } = useAuth();
+  const { user, isAdmin, loading, rolesLoading, rolesError, retryRoles } = useAuth();
   const qc = useQueryClient();
   const pending = useQuery({
     queryKey: ["pending-shops"],
@@ -49,7 +49,13 @@ function Admin() {
       return (data ?? []) as { id: string; product_id: string | null; shop_id: string; reason: string; resolved: boolean; created_at: string }[];
     },
   });
-  if (loading) return null;
+  // أثناء تحميل الأدوار لا رفض كاذب «للمشرف فقط» (كونان 2026-12-20).
+  if (loading || rolesLoading)
+    return (
+      <main className="p-6 text-center text-xl" role="status">
+        جارٍ التحقق من صلاحية المشرف...
+      </main>
+    );
   if (user && rolesError)
     return (
       <main className="space-y-4 p-6 text-center text-xl">
@@ -111,8 +117,13 @@ function Admin() {
               variant="outline"
               className="mt-2 w-full"
               onClick={async () => {
-                const { error } = await supabase.from("market_reports").update({ resolved: true }).eq("id", r.id);
-                if (error) return void toast.error("تعذّرت المعالجة");
+                // صفر صفوف بلا خطأ (حُذف البلاغ تتابعياً أو سُحبت
+                // الصلاحية) ليس نجاحاً (كونان 2026-12-20).
+                const { data, error } = await supabase.from("market_reports").update({ resolved: true }).eq("id", r.id).select("id");
+                if (error || !data?.length) {
+                  qc.invalidateQueries({ queryKey: ["market-reports"] });
+                  return void toast.error("تعذّرت المعالجة — قد يكون البلاغ عولج أو حُذف");
+                }
                 toast.success("تمت معالجة البلاغ");
                 qc.invalidateQueries({ queryKey: ["market-reports"] });
               }}

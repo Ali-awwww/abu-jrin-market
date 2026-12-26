@@ -172,8 +172,9 @@ function BookingsPage() {
               typeof b.pickupAt === "number" ? new Date(b.pickupAt).toISOString() : null;
           }
           void (async () => {
-            const { error } = await supabase.from("bookings").update(patch).eq("id", serverId);
-            if (error) return; // يبقى معلَّقاً للزيارة التالية.
+            const { data, error } = await supabase.from("bookings").update(patch).eq("id", serverId).select("id");
+            // صفر صفوف = لم يُحدَّث شيء: يبقى معلَّقاً (كونان 2026-12-21).
+            if (error || !data?.length) return;
             const cleared = loadBookings().map((x) => {
               if (x.id !== bookingId) return x;
               const y = { ...x };
@@ -212,8 +213,8 @@ function BookingsPage() {
       const key = ["my-bookings", user?.id] as const;
       const prev = qc.getQueryData<ServerBookingRow[]>(key);
       if (prev) qc.setQueryData(key, applyOptimisticStatus(prev, serverId, status));
-      const { error } = await supabase.from("bookings").update({ status }).eq("id", serverId);
-      if (error) {
+      const { data, error } = await supabase.from("bookings").update({ status }).eq("id", serverId).select("id");
+      if (error || !data?.length) {
         // استعادة الحجز المستهدف فقط لا القائمة كلها من لقطة قديمة
         // (كونان 2026-12-16): تغيير متزامن آخر لا يُمحى.
         persistBookings(restoreLocalBooking(loadBookings(), prevLocal, id));
@@ -377,10 +378,10 @@ function BookingsPage() {
                         // خطأ الخادم/RLS، ففحص error في قيمة الحلّ إلزامي —
                         // بدونه كانت إعادة جدولة مرفوضة خادمياً (حجز مؤكَّد
                         // قبل إصلاح 0012) تُعلَن ناجحة ويبقى موعد محلي كاذب.
-                        void supabase.from("bookings").update({ pickup_time: newTime, pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null, status: "pending" }).eq("id", b.serverId)
+                        void supabase.from("bookings").update({ pickup_time: newTime, pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null, status: "pending" }).eq("id", b.serverId).select("id")
                           .then(
-                            ({ error }) => {
-                              if (error) {
+                            ({ data, error }) => {
+                              if (error || !data?.length) {
                                 persistBookings(restoreLocalBooking(loadBookings(), prevLocal, b.id));
                                 if (prevRows) qc.setQueryData(key, restoreServerBookingRow(qc.getQueryData<ServerBookingRow[]>(key) ?? prevRows, prevRows, serverId));
                                 toast.error("تعذّر تحديث الموعد عند المالك — بقي الموعد السابق");

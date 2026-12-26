@@ -101,9 +101,9 @@ describe("v1.5.27 — cheapest excludes temporarily closed shops (Konan)", () =>
     expect(searchOrFilter("()")).toBe("");
   });
 
-  it("version lock: package.json is 1.5.27 / versionCode 32", () => {
+  it("version lock: package.json is 1.5.28 / versionCode 33", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-    expect(pkg.version).toBe("1.5.27");
-    expect(pkg.versionCode).toBe(32);
+    expect(pkg.version).toBe("1.5.28");
+    expect(pkg.versionCode).toBe(33);
   });
 });

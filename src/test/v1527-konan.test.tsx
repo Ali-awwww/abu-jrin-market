@@ -256,10 +256,10 @@ describe("v1.5.27 — سير عمل وحوار وترحيلات (نص المصد
     expect(owner.toLowerCase()).toContain("unique");
     expect(owner).toContain("owner_id");
   });
-  it("version lock: package.json is 1.5.27 / versionCode 32", () => {
+  it("version lock: package.json is 1.5.28 / versionCode 33", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { version: string; versionCode: number };
-    expect(pkg.version).toBe("1.5.27");
-    expect(pkg.versionCode).toBe(32);
+    expect(pkg.version).toBe("1.5.28");
+    expect(pkg.versionCode).toBe(33);
   });
 });
 

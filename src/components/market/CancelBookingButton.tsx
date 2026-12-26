@@ -27,12 +27,15 @@ export function CancelBookingButton({
   qty,
   unit,
   pickupTime,
+  audience = "buyer",
 }: {
   onConfirm: () => void;
   productName: string;
   qty: number;
   unit: string;
   pickupTime: string;
+  // نص حسب الدور (كونان 2026-12-21): المالك لا يقرأ نص المشتري.
+  audience?: "buyer" | "owner";
 }) {
   return (
     <AlertDialog>
@@ -45,8 +48,10 @@ export function CancelBookingButton({
         <AlertDialogHeader>
           <AlertDialogTitle>هل أنت متأكد من إلغاء هذا الحجز؟</AlertDialogTitle>
           <AlertDialogDescription>
-            سيُلغى حجز «{productName}» ({qty} {unit} — الاستلام: {pickupTime}). يمكنك إعادة الحجز
-            لاحقاً بحجز جديد يحتاج تأكيد المالك مجدداً.
+            سيُلغى حجز «{productName}» ({qty} {unit} — الاستلام: {pickupTime}).{" "}
+            {audience === "owner"
+              ? "سيرى المشتري هذا الحجز ملغياً في حجوزاته."
+              : "يمكنك إعادة الحجز لاحقاً بحجز جديد يحتاج تأكيد المالك مجدداً."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
